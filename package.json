@@ -1,0 +1,49 @@
+{
+  "name": "@lsby/idris2-wasm",
+  "version": "0.1.0",
+  "description": "Idris 2 official type checker running on threaded Chez Scheme WebAssembly",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lsby/idris2-wasm.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.js"
+    },
+    "./dist/*": "./dist/*"
+  },
+  "files": [
+    "lib",
+    "dist/chez.cjs",
+    "dist/chez.wasm",
+    "dist/chez.data",
+    "dist/lib",
+    "dist/licenses",
+    "dist/build-info.json",
+    "scripts/pb-ffi-0x38.patch",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "scripts": {
+    "build": "bash scripts/build.sh && npm run build:ts",
+    "build:ts": "tsc -p tsconfig.json",
+    "check": "npm run build:ts && tsc -p tsconfig.tests.json --noEmit",
+    "test": "npm run build:ts && tsx tests/node.ts",
+    "test:browser": "tsx tests/browser.ts",
+    "test:package": "node tools/test-package.mjs",
+    "prepack": "npm run build:ts && node tools/verify-dist.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "25.0.6",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,14 @@
+diff --git a/c/pb.c b/c/pb.c
+index d588d4b..3569e11 100644
+--- a/c/pb.c
++++ b/c/pb.c
+@@ -410,6 +410,9 @@ void S_pb_interp(ptr tc, void *bytecode) {
+           regs[Cretval] = ((pb_uptr_int32_uptr_uptr_uptr_t)proc)((int32_t)regs[Carg1], regs[Carg2], regs[Carg3],
+                                                                  regs[Carg4]);
+           break;
++        case pb_call_uptr_uptr_voids_uptr_uptr:
++          regs[Cretval] = ((pb_uptr_uptr_voids_uptr_uptr_t)proc)(regs[Carg1], TO_VOIDP(regs[Carg2]), regs[Carg3], regs[Carg4]);
++          break;
+         case pb_call_uptr_uptr_uptr_uptr_uptr:
+           regs[Cretval] = ((pb_uptr_uptr_uptr_uptr_uptr_t)proc)(regs[Carg1], regs[Carg2], regs[Carg3],
+                                                                 regs[Carg4]);

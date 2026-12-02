@@ -1,0 +1,99 @@
+# idris2-wasm
+
+将 Idris 2 官方文件检查流程编译到 WebAssembly，通过 Chez Scheme 的便携字节码运行。Node.js 接口接收 Idris 源文件，返回检查结果和诊断；运行时与标准库随包提供，不需要本机安装 Idris 或 Chez。
+
+当前版本使用 Idris 2 **0.8.0**、Chez Scheme **10.4.1** 和 Emscripten **4.0.22**。精确源码提交和产物摘要记录在发行包的 `dist/build-info.json`。
+
+## 安装与使用
+
+从本仓库的 [Releases](https://github.com/lsby/idris2-wasm/releases) 下载 `.tgz`，使用 Node.js 22 或更新版本：
+
+```sh
+npm install ./lsby-idris2-wasm-0.1.0.tgz
+```
+
+```js
+import { check } from '@lsby/idris2-wasm'
+
+let result = await check({
+  entry: 'Example.idr',
+  files: {
+    'Example.idr': `module Example
+import Data.Vect
+
+value : Vect 2 Integer
+value = [1, 2]
+`,
+  },
+})
+
+console.log(result.accepted) // true
+console.log(result.stdout)
+```
+
+把类型改为 `Vect 3 Integer`，结果为 `accepted: false`、`exitCode: 1`，`stdout` 中包含 Idris 的错误说明。接口支持多个虚拟文件，入口路径通过 `entry` 指定，Idris 模块名应与文件路径对应。
+
+每次调用在独立的 Node Worker 中创建检查器，结果包含 `accepted`、`exitCode`、`stdout`、`stderr`。初始化异常、运行时故障和超时会使 Promise 拒绝。默认限时 30 秒，可通过 `timeoutMs` 调整；路径必须是安全的相对路径。额外预编译库可以通过 `libraries` 提供，键为相对于虚拟 `/lib` 的 TTC 路径，值为 `Uint8Array`；TTC 必须与随包的 Idris 版本及 Chez 语义一致。
+
+`accepted` 遵循 Idris 原有检查行为，包含洞和 `believe_me` 的代码可以通过。需要全函数检查时，在 Idris 源码中使用 `%default total`。
+
+## 浏览器
+
+发行包保留 `dist/chez.cjs`、`dist/chez.wasm`、`dist/chez.data` 及 `dist/lib/`，可部署为静态资源。浏览器调用方式见 [tests/browser.ts](https://github.com/lsby/idris2-wasm/blob/main/tests/browser.ts)：加载工厂 `createChezChecker`，把标准库和源码写入其文件系统，再调用检查器入口。公开的 `check` 函数使用 Node Worker，浏览器集成使用底层工厂。
+
+Chez 运行时使用线程和 `SharedArrayBuffer`，页面需要安全上下文以及以下响应头：
+
+```http
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+浏览器中的同步检查会占用调用线程，应用可将检查放入专用 Worker，并在宿主中设置超时和终止逻辑。
+
+## 从源码构建
+
+构建要求 x86-64 Linux 或 WSL、Node.js 22+、Git、Python 3、GCC、GNU Make、`curl`、`patch`、GMP 和 zlib 开发包。在 Ubuntu 上：
+
+```sh
+sudo apt-get update
+sudo apt-get install --yes build-essential git python3 curl patch libgmp-dev zlib1g-dev
+npm ci --ignore-scripts --no-audit --no-fund
+export AXIOM_BUILD_ROOT=/tmp/idris2-wasm-build
+npm run build
+npm run check
+npm test
+npx playwright install --with-deps chromium
+npm run test:browser
+npm pack
+```
+
+构建脚本从固定提交获取源码，编译带线程的原生 Chez，再 bootstrap Idris 并生成检查器 Scheme 源码，随后交叉编译为 `tpb32l` 启动文件，最终链接到 Wasm。构建目录放在 Linux 文件系统中。Windows 用户可在 PowerShell 中运行 Node 接口，源码构建则通过 WSL 执行。首次源码构建需要较长时间；运行已有发行包无需执行这些构建步骤。
+
+详细命令与环境变量见 [scripts/README.md](https://github.com/lsby/idris2-wasm/blob/main/scripts/README.md)。`dist/` 包含运行资源、Prelude/Base TTC、许可证和来源清单；`dist/native/`、`dist/buffer/` 供测试使用，不装入发行包。
+
+## 测试
+
+测试包含向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口还检查路径、限时和并发隔离。浏览器测试通过本地服务执行相同的语言案例，阻止外部请求。
+
+检查器入口位于 [checker/Checker.idr](https://github.com/lsby/idris2-wasm/blob/main/checker/Checker.idr)，调用官方 `Idris.ModTree.buildDeps`。构建细节和 Chez 的 FFI 修补代码见 [构建说明](https://github.com/lsby/idris2-wasm/blob/main/scripts/README.md)。
+
+## CI 与版本发布
+
+主分支和 PR 会从固定源码构建，执行类型检查、Node 与 Chromium 测试，并生成带 SHA-256 校验文件的 npm 安装包。测试报告和安装包保存在 Actions artifacts 中。
+
+主分支的 `package.json` 版本发生变化时，CI 在全部检查通过后自动创建 `v<version>` 标签和 GitHub Release，上传 `.tgz` 与 `SHA256SUMS`。同版本提交只运行检查；也可以手动运行工作流发布尚未生成的版本。
+
+例如更新补丁版本：
+
+```sh
+npm version patch --no-git-tag-version
+git add package.json package-lock.json
+git commit -m "Release next patch version"
+git push origin main
+```
+
+此流程发布到 GitHub Releases。上游源码版本固定在 `scripts/versions.sh`；升级上游时需要同步相关入口和标准库路径并重新完成测试。
+
+适配层和构建脚本使用 MIT 许可证；上游组件的许可证见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) 及发行包的 `dist/licenses/`。
+
+独立的冻结备份与断网恢复流程见 [offline/README.md](https://github.com/lsby/idris2-wasm/blob/main/offline/README.md)。正常构建继续使用官方来源。

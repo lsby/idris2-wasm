@@ -1,0 +1,53 @@
+import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
+let [archive] = process.argv.slice(2)
+if (archive === undefined) throw new Error('Usage: node tools/test-package.mjs <package.tgz>')
+let directory = await mkdtemp(path.join(tmpdir(), 'idris2-wasm-consumer-'))
+try {
+  // Invoke npm's JavaScript entry point directly on Windows as well as Linux.
+  let npmCli = process.env.npm_execpath
+  if (npmCli === undefined) throw new Error('Run this test through npm run test:package')
+  execFileSync(
+    process.execPath,
+    [
+      npmCli,
+      'install',
+      '--prefix',
+      directory,
+      path.resolve(archive),
+      '--ignore-scripts',
+      '--omit=dev',
+      '--no-audit',
+      '--no-fund',
+    ],
+    { stdio: 'inherit' },
+  )
+  await writeFile(
+    path.join(directory, 'check.mjs'),
+    `
+import assert from 'node:assert/strict';
+import { check } from '@lsby/idris2-wasm';
+for (let [value, accepted] of [[4, true], [5, false]]) {
+  let result = await check({entry: 'Consumer.idr', files: {
+    'Consumer.idr': 'module Consumer\\nvalue : (2 + 2 = ' + value + ')\\nvalue = Refl\\n'
+  }});
+  assert.equal(result.accepted, accepted);
+  assert.equal(result.exitCode, accepted ? 0 : 1);
+}
+console.log('Installed package accepts a valid proof and rejects an invalid proof');
+`,
+  )
+  execFileSync(process.execPath, [path.join(directory, 'check.mjs')], {
+    cwd: directory,
+    stdio: 'inherit',
+    timeout: 90000,
+  })
+} finally {
+  let relative = path.relative(tmpdir(), directory)
+  if (relative.startsWith('idris2-wasm-consumer-') === false || relative.includes(path.sep) === true)
+    throw new Error('Refusing to remove an unexpected temporary directory')
+  await rm(directory, { recursive: true, force: true })
+}

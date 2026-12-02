@@ -1,0 +1,147 @@
+name: Build, test and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Read release version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BRANCH_REF: ${{ github.ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+          FORCED_PUSH: ${{ github.event.forced }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readFileSync } from 'node:fs'
+          import { execFileSync } from 'node:child_process'
+          let version = JSON.parse(readFileSync('package.json', 'utf8')).version
+          if (typeof version !== 'string' || /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version) === false)
+            throw new Error('package.json version must be a semantic version')
+          let publish = false
+          if (process.env.BRANCH_REF === 'refs/heads/main') {
+            if (process.env.EVENT_NAME === 'workflow_dispatch') publish = true
+            else if (process.env.EVENT_NAME === 'push' && process.env.FORCED_PUSH !== 'true') {
+              let before = process.env.BEFORE_SHA
+              if (typeof before !== 'string' || /^[0-9a-f]{40}$/.test(before) === false)
+                throw new Error('Push event has no valid previous commit')
+              let previous = /^0+$/.test(before) ? null : JSON.parse(execFileSync('git', ['show', `${before}:package.json`], { encoding: 'utf8' })).version
+              publish = previous !== version
+            }
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ntag=v${version}\nrelease=${publish}\n`)
+          NODE
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes build-essential git python3 curl patch libgmp-dev zlib1g-dev
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run check
+      - name: Build Idris and Chez Wasm from pinned sources
+        run: npm run build
+      - name: Test Node checker and C buffer calls
+        run: npm test
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Test browser checker
+        run: npm run test:browser
+      - name: Pack tested package
+        run: |
+          mkdir release
+          npm pack --pack-destination release
+          (cd release && sha256sum ./*.tgz > SHA256SUMS)
+      - name: Test installed package
+        run: npm run test:package -- release/*.tgz
+      - name: Upload package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: package-${{ github.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: test-reports-${{ github.sha }}
+          path: results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  release:
+    needs: build
+    if: needs.build.outputs.release == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: package-${{ github.sha }}
+          path: release
+      - name: Verify package checksums
+        working-directory: release
+        run: sha256sum --check SHA256SUMS
+      - name: Create version release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            tag_sha=$(git rev-list --max-count=1 "$RELEASE_TAG")
+            if [[ "$tag_sha" != "$TARGET_SHA" ]]; then
+              printf 'Tag %s already points to a different commit. Bump package.json version.\n' "$RELEASE_TAG" >&2
+              exit 1
+            fi
+          fi
+          if existing_draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' 2>/dev/null); then
+            if [[ "$existing_draft" == true ]]; then
+              printf 'Release %s is still a draft. Complete or remove the draft before retrying.\n' "$RELEASE_TAG" >&2
+              exit 1
+            fi
+            printf 'Release %s already exists; keeping its original assets.\n' "$RELEASE_TAG"
+            exit 0
+          fi
+          prerelease=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then prerelease+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" release/*.tgz release/SHA256SUMS \
+            --target "$TARGET_SHA" --title "$RELEASE_TAG" --generate-notes "${prerelease[@]}"
