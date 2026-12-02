@@ -4,14 +4,16 @@
 
 恢复归档包含完整 Docker 镜像、源码与 SDK 归档、项目源码归档、版本清单、SHA-256 及测试记录。镜像中预装系统构建工具、Node、npm 离线缓存和 Chromium，源码与 SDK 在测试启动时解压到新目录。
 
+归档下载：[离线工具链](https://github.com/lsby/idris2-wasm/releases/tag/toolchain-backup-2026-12-03)。
+
 ## 从归档运行
 
-在具有 Linux 容器运行能力的 Docker 主机上，先核对 `SHA256SUMS`，再加载镜像并启动全新容器。镜像 tag 与实际文件名以归档中的恢复清单为准：
+使用支持 Linux x86-64 容器的 Docker 主机，建议为 Docker 虚拟机分配 8 GiB 内存。先核对 `SHA256SUMS`，再加载镜像并启动全新容器。镜像 tag 与实际文件名以归档中的恢复清单为准：
 
 ```sh
 sha256sum --check SHA256SUMS
 docker load --input environment.tar.gz
-docker run --name idris2-wasm-offline-restore --network none --shm-size 1g idris2-wasm-offline:backup-20261203
+docker run --name idris2-wasm-offline-restore --pull=never --network none --shm-size 1g idris2-wasm-offline:backup-20261203
 docker cp idris2-wasm-offline-restore:/project/results ./offline-results
 ```
 
