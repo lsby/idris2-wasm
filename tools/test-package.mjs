@@ -52,13 +52,16 @@ let send = (message) => {
   lsp.stdin.write('Content-Length: ' + Buffer.byteLength(body) + '\\r\\n\\r\\n' + body);
 };
 let response = await new Promise((resolve, reject) => {
-  let buffer = '';
+  // 按 Content-Length 截取第一条消息；同一块数据里可能紧跟着别的消息。
+  let buffer = Buffer.alloc(0);
   lsp.stdout.on('data', (chunk) => {
-    buffer += chunk;
-    let header = /Content-Length: (\\d+)\\r\\n\\r\\n/.exec(buffer);
+    buffer = Buffer.concat([buffer, chunk]);
+    let text = buffer.toString('latin1');
+    let header = /Content-Length: (\\d+)\\r\\n\\r\\n/.exec(text);
     if (header === null) return;
-    let body = buffer.slice(header.index + header[0].length);
-    if (Buffer.byteLength(body) >= Number(header[1])) resolve(JSON.parse(body));
+    let start = header.index + header[0].length;
+    let length = Number(header[1]);
+    if (buffer.length >= start + length) resolve(JSON.parse(buffer.subarray(start, start + length).toString('utf8')));
   });
   lsp.once('error', reject);
   send({ id: 1, method: 'initialize', params: { processId: null, rootUri: null, capabilities: {} } });
