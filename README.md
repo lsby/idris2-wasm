@@ -66,6 +66,26 @@ let result = await check({
 
 `javascript` 使用 Idris 官方 JavaScript 后端（浏览器 FFI），`node` 使用 Node 后端（Node FFI，开头带 shebang）。入口模块缺少 `main` 或代码生成出错时，`accepted` 为 `false`，诊断的 `phase` 为 `codegen`。库本身只生成代码，不执行；运行方式见 [examples/emit-javascript.js](./examples/emit-javascript.js)。
 
+### 常驻会话
+
+`check` 每次都新建实例；编辑器这类反复检查的场景用常驻会话。Idris 实例只启动一次，文件改动后重新加载即可，未改动的依赖模块直接复用上次的编译结果：
+
+```js
+import { getSession } from '@lsby/idris2-wasm'
+
+let session = getSession() // 全局单例，第一次请求时启动
+await session.setFiles({ 'Main.idr': source, 'Lib/Helper.idr': helper })
+let { diagnostics, output } = await session.load('Main.idr')
+// 改文件后再次 load；removeFiles 删除文件；restart 重启实例；dispose 关闭
+```
+
+- `diagnostics` 与 `check` 的结构化诊断相同，`output` 是本次加载的 Idris 可读输出。
+- 请求按调用顺序逐个执行。单个请求默认限时 30 秒（`getSession({ timeoutMs })`，只在第一次调用时生效）；超时后实例被丢弃，下一个请求自动重启并恢复已写入的文件。
+- 会话空闲时不阻止 Node 进程退出。
+- 本机测量（arm64）：只导入 prelude 的模块每次加载约 0.4 秒，导入 `Data.Vect` 约 0.6 秒；同样的检查用 `check` 约 2.7 秒。
+
+示例见 [examples/session.js](./examples/session.js)。
+
 `accepted` 遵循 Idris 原有检查行为，包含洞和 `believe_me` 的代码可以通过。需要全函数检查时，在 Idris 源码中使用 `%default total`。
 
 ## 浏览器
@@ -80,6 +100,18 @@ Cross-Origin-Embedder-Policy: require-corp
 ```
 
 浏览器中的同步检查会占用调用线程，应用可将检查放入专用 Worker，并在宿主中设置超时和终止逻辑。
+
+常驻会话也可以在浏览器中使用，入口为 `@lsby/idris2-wasm/browser`，Idris 运行在一个 Web Worker 里：
+
+```js
+import { getSession } from '@lsby/idris2-wasm/browser'
+
+let session = getSession({ distUrl: '/assets/idris2-wasm/dist/' }) // 默认为本模块旁边的 ../dist/
+await session.setFiles({ 'Main.idr': source })
+let { diagnostics } = await session.load('Main.idr')
+```
+
+页面必须跨源隔离（响应头 `Cross-Origin-Opener-Policy: same-origin` 与 `Cross-Origin-Embedder-Policy: require-corp`），并且以 JavaScript MIME 类型提供 `.cjs` 文件。工作线程启动时按 `dist/build-info.json` 下载标准库。
 
 ## 从源码构建
 
@@ -104,7 +136,7 @@ npm pack
 
 ## 测试
 
-测试包含向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口还检查路径、限时和并发隔离。浏览器测试通过本地服务执行相同的语言案例，阻止外部请求。
+测试包含向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口还检查路径、限时和并发隔离。常驻会话测试覆盖多模块增量加载、依赖错误定位、文件删除、重启恢复、请求排队与超时。浏览器测试通过本地服务执行相同的语言案例，并通过 browser 入口验证常驻会话（含超过通道容量的分块传输），阻止外部请求。
 
 检查器入口位于 [checker/Checker.idr](https://github.com/lsby/idris2-wasm/blob/main/checker/Checker.idr)，调用官方 `Idris.ModTree.buildDeps`。构建细节和 Chez 的 FFI 修补代码见 [构建说明](https://github.com/lsby/idris2-wasm/blob/main/scripts/README.md)。
 

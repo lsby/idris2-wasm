@@ -1,4 +1,11 @@
 import { Worker } from 'node:worker_threads'
+import { 创建Node会话 } from './node-session.js'
+import type { IdrisSession, SessionOptions } from './session.js'
+import { type Diagnostic, type DiagnosticLocation, 校验路径 } from './shared.js'
+
+export type { Diagnostic, DiagnosticLocation } from './shared.js'
+export type { IdrisSession } from './session.js'
+export type { LoadResult, SessionOptions } from './session.js'
 
 export type CheckOptions = {
   /** Virtual source files relative to the working directory. */
@@ -17,25 +24,6 @@ export type CheckOptions = {
 
 export type EmitTarget = 'javascript' | 'node'
 
-/** A source range. Lines and columns start at 1, as in Idris's own messages; the end is exclusive. */
-export type DiagnosticLocation = {
-  /** Virtual source path relative to the working directory, or null if Idris cannot map it to a file. */
-  file: string | null
-  line: number
-  column: number
-  endLine: number
-  endColumn: number
-}
-
-export type Diagnostic = {
-  /** `check` for type checking, `codegen` for errors while emitting JavaScript. */
-  phase: 'check' | 'codegen'
-  severity: 'error'
-  /** Idris's message without the source excerpt. */
-  message: string
-  location: DiagnosticLocation | null
-}
-
 export type CheckResult = {
   accepted: boolean
   exitCode: 0 | 1
@@ -46,17 +34,6 @@ export type CheckResult = {
   diagnostics: Diagnostic[]
   /** Generated code when `emit` was requested and the check succeeded. */
   javascript?: string
-}
-
-function 校验路径(路径: string): void {
-  if (
-    路径.length === 0 ||
-    路径.includes('\\') === true ||
-    路径.includes(':') === true ||
-    路径.includes('\0') === true ||
-    路径.split('/').some((段): boolean => 段 === '' || 段 === '.' || 段 === '..') === true
-  )
-    throw new Error(`Invalid virtual path: ${路径}`)
 }
 
 function 是位置(值: unknown): 值 is DiagnosticLocation | null {
@@ -151,4 +128,16 @@ export async function check(选项: CheckOptions): Promise<CheckResult> {
       else 收尾(undefined, 消息)
     })
   })
+}
+
+let 全局会话: IdrisSession | undefined
+
+/**
+ * The process-wide resident session. The Idris instance starts on the first request and stays
+ * loaded between requests; it does not keep the process alive while idle. Options apply only
+ * to the first call.
+ */
+export function getSession(options?: SessionOptions): IdrisSession {
+  全局会话 ??= 创建Node会话(options)
+  return 全局会话
 }

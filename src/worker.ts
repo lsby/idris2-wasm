@@ -1,16 +1,11 @@
-import { readdir, readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parentPort, workerData } from 'node:worker_threads'
-import type { CheckOptions, CheckResult, Diagnostic } from './index.js'
+import type { CheckOptions, CheckResult } from './index.js'
+import { type Diagnostic, type 原始诊断, 转换诊断 } from './shared.js'
+import { type 文件系统, 挂载JS支持文件, 挂载标准库 } from './node-mount.js'
 
-type 文件系统 = {
-  mkdirTree: (目录: string) => void
-  writeFile: (路径: string, 内容: string | Uint8Array) => void
-  readFile: (路径: string, 选项: { encoding: 'utf8' }) => string
-  chdir: (目录: string) => void
-}
 type Wasm模块 = { FS: 文件系统; callMain: (参数: string[]) => number }
 type 工厂选项 = {
   noInitialRun: boolean
@@ -18,55 +13,6 @@ type 工厂选项 = {
   print: (行: string) => void
   printErr: (行: string) => void
   onExit: (代码: number) => void
-}
-
-async function 挂载标准库(文件系统: 文件系统, 目录: string, 相对目录 = ''): Promise<number> {
-  let 数量 = 0
-  for (let 项 of await readdir(path.join(目录, 相对目录), { withFileTypes: true })) {
-    let 相对路径 = path.posix.join(相对目录, 项.name)
-    if (项.isDirectory() === true) 数量 += await 挂载标准库(文件系统, 目录, 相对路径)
-    else if (项.name.endsWith('.ttc') === true) {
-      let 目标 = '/lib/' + 相对路径
-      文件系统.mkdirTree(path.posix.dirname(目标))
-      文件系统.writeFile(目标, await readFile(path.join(目录, 相对路径)))
-      数量 += 1
-    }
-  }
-  return 数量
-}
-
-async function 挂载JS支持文件(文件系统: 文件系统, 目录: string): Promise<void> {
-  let 名称列表 = (await readdir(目录)).filter((名称): boolean => 名称.endsWith('.js'))
-  if (名称列表.includes('support.js') === false) throw new Error('JavaScript support files were not found')
-  文件系统.mkdirTree('/lib/support/js')
-  for (let 名称 of 名称列表) 文件系统.writeFile('/lib/support/js/' + 名称, await readFile(path.join(目录, 名称)))
-}
-
-type 原始诊断 = {
-  phase: Diagnostic['phase']
-  severity: 'error'
-  message: string
-  location: { file: string | null; start: [number, number]; end: [number, number] } | null
-}
-
-// Idris 位置为 0 起始，转换为与其可读输出一致的 1 起始。
-function 转换诊断(原始: 原始诊断): Diagnostic {
-  let 位置 = 原始.location
-  return {
-    phase: 原始.phase,
-    severity: 原始.severity,
-    message: 原始.message,
-    location:
-      位置 === null
-        ? null
-        : {
-            file: 位置.file === null ? null : 位置.file.replace(/^(\.\/)+/, ''),
-            line: 位置.start[0] + 1,
-            column: 位置.start[1] + 1,
-            endLine: 位置.end[0] + 1,
-            endColumn: 位置.end[1] + 1,
-          },
-  }
 }
 
 async function 执行(): Promise<void> {

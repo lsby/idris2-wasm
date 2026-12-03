@@ -29,7 +29,7 @@ try {
     path.join(directory, 'check.mjs'),
     `
 import assert from 'node:assert/strict';
-import { check } from '@lsby/idris2-wasm';
+import { check, getSession } from '@lsby/idris2-wasm';
 for (let [value, accepted] of [[4, true], [5, false]]) {
   let result = await check({entry: 'Consumer.idr', files: {
     'Consumer.idr': 'module Consumer\\nvalue : (2 + 2 = ' + value + ')\\nvalue = Refl\\n'
@@ -38,6 +38,12 @@ for (let [value, accepted] of [[4, true], [5, false]]) {
   assert.equal(result.exitCode, accepted ? 0 : 1);
 }
 console.log('Installed package accepts a valid proof and rejects an invalid proof');
+let session = getSession();
+await session.setFiles({ 'Consumer.idr': 'module Consumer\\nvalue : (2 + 2 = 4)\\nvalue = Refl\\n' });
+assert.deepEqual((await session.load('Consumer.idr')).diagnostics, []);
+await session.setFiles({ 'Consumer.idr': 'module Consumer\\nvalue : (2 + 2 = 5)\\nvalue = Refl\\n' });
+assert.equal((await session.load('Consumer.idr')).diagnostics.length, 1);
+console.log('Installed package runs a resident session');
 `,
   )
   execFileSync(process.execPath, [path.join(directory, 'check.mjs')], {

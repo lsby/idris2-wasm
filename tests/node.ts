@@ -5,6 +5,7 @@ import { 验证案例列表, 预编译案例 } from './cases.js'
 import { 验证缓冲区 } from './buffer.js'
 import { 接口边界结果 } from './boundaries.js'
 import { 功能结果 } from './features.js'
+import { 会话结果, 会话耗时 } from './session.js'
 
 let 检查记录: {
   名称: string
@@ -60,6 +61,10 @@ try {
 } finally {
   await writeFile(
     'results/node.json',
-    JSON.stringify({ Node: process.version, 接口边界结果, 功能结果, 检查记录, 缓冲区结果, 运行错误 }, null, 2),
+    JSON.stringify(
+      { Node: process.version, 接口边界结果, 功能结果, 会话结果, 会话耗时, 检查记录, 缓冲区结果, 运行错误 },
+      null,
+      2,
+    ),
   )
 }

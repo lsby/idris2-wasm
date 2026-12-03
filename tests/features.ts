@@ -51,16 +51,21 @@ try {
   assert.equal(唯一诊断(依赖错误).location?.file, 'Lib/Helper.idr')
   功能结果.push('依赖模块错误定位到对应虚拟文件')
 
-  let 中文名称 = await check({ entry: 'Names.idr', files: { 'Names.idr': 'module Names\n\nvalue : Nat\nvalue = 未定义的值\n' } })
+  let 中文名称 = await check({
+    entry: 'Names.idr',
+    files: { 'Names.idr': 'module Names\n\nvalue : Nat\nvalue = 未定义的值\n' },
+  })
   assert.match(唯一诊断(中文名称).message, /未定义的值/)
   功能结果.push('诊断消息保留非 ASCII 字符')
 
-  let 语法错误 = await check({ entry: 'Syntax.idr', files: { 'Syntax.idr': 'module Syntax\nvalue : Nat\nvalue = )\n' } })
+  let 语法错误 = await check({
+    entry: 'Syntax.idr',
+    files: { 'Syntax.idr': 'module Syntax\nvalue : Nat\nvalue = )\n' },
+  })
   assert.equal(唯一诊断(语法错误).location?.line, 3)
   功能结果.push('语法错误带位置')
 
-  let 程序 =
-    'module Main\n\nmain : IO ()\nmain = do\n  putStrLn "你好, Idris 😀"\n  printLn (sum [1 .. 10])\n'
+  let 程序 = 'module Main\n\nmain : IO ()\nmain = do\n  putStrLn "你好, Idris 😀"\n  printLn (sum [1 .. 10])\n'
   for (let 目标 of ['javascript', 'node'] as const) {
     let 编译 = await check({ entry: 'Main.idr', files: { 'Main.idr': 程序 }, emit: 目标 })
     assert.equal(编译.accepted, true, 编译.stdout)
@@ -73,7 +78,10 @@ try {
       try {
         let 文件 = path.join(目录, 'main.js')
         await writeFile(文件, 源码)
-        assert.equal(execFileSync(process.execPath, [文件], { encoding: 'utf8', timeout: 30000 }), '你好, Idris 😀\n55\n')
+        assert.equal(
+          execFileSync(process.execPath, [文件], { encoding: 'utf8', timeout: 30000 }),
+          '你好, Idris 😀\n55\n',
+        )
       } finally {
         await rm(目录, { recursive: true, force: true })
       }
