@@ -104,6 +104,26 @@ let tokens = await session.highlight('Main.idr')    // [{ range, kind: 'type' | 
 
 示例见 [examples/session-queries.js](./examples/session-queries.js)。
 
+#### 交互式编辑与补全
+
+Idris 的交互式编辑（与 Emacs/Vim 插件、IDE 模式使用的是同一套）以对源码的修改返回，不写回文件，由调用方决定是否应用：
+
+```js
+let edits = await session.caseSplit('Main.idr', { line: 7, column: 6 })  // 光标在模式变量上
+// [{ range: { line, column, endLine, endColumn }, newText: 'area (Circle dbl) = ...\narea (Rect ...' }]
+await session.addClause('Main.idr', position)                 // 光标在类型声明的名字上
+await session.generateDefinition('Main.idr', position, 3)     // 最多 3 个候选，每个候选是一组修改
+await session.searchExpression('Main.idr', holePosition, 3)   // 光标在 ?洞 上
+await session.intro('Main.idr', holePosition)                 // 用构造器细化洞，每个候选一组修改
+await session.makeLemma('Main.idr', holePosition)             // 把洞提成顶层引理（两处修改）
+await session.makeCase('Main.idr', holePosition)              // 或 makeWith
+let items = await session.complete('Main.idr', position)
+// [{ label: 'Shape', name: 'Main.Shape', kind: 'type' | 'function' | 'constructor' | 'local', type: 'Type' }]
+```
+
+- Idris 做不到时（例如光标处的变量不能拆分）Promise 拒绝，消息来自 Idris。
+- 补全给出当前声明里光标之前的局部变量，以及对当前模块可见的全局名字；支持带命名空间的前缀，如 `Vect.le`。补全使用最近一次加载的状态，不会因为正在输入的未完成代码而重新检查。
+
 `accepted` 遵循 Idris 原有检查行为，包含洞和 `believe_me` 的代码可以通过。需要全函数检查时，在 Idris 源码中使用 `%default total`。
 
 ## 浏览器
@@ -133,7 +153,12 @@ let { diagnostics } = await session.load('Main.idr')
 
 ## 语言服务器（LSP）
 
-包里带一个标准的 LSP 语言服务器，编辑器可以直接接入，得到和装插件类似的体验：打开或修改文件后自动检查并标出错误，悬停显示类型和文档，跳转到定义，以及来自 Idris 的语义高亮。洞（`?name`）以提示级诊断显示目标类型和上下文。
+包里带一个标准的 LSP 语言服务器，编辑器可以直接接入，得到和装插件类似的体验：
+
+- 打开或修改文件后自动检查并标出错误；洞（`?name`）以提示级诊断显示目标类型和上下文。
+- 悬停显示类型和文档（局部变量显示依赖模式匹配收窄后的类型），跳转到定义，来自 Idris 的语义高亮。
+- 补全：局部变量、可见的全局名字（带类型）、关键字，输入 `.` 时按命名空间补全。
+- 代码操作（快速修复）：光标在子句左侧的变量上时拆分情况；在类型声明的名字上时生成定义或补子句；在洞上时表达式搜索填洞、用构造器细化、提取引理、改写为 case/with 块。客户端支持延迟计算（`codeAction/resolve`）时，列表即时返回，选中后才运行 Idris。
 
 ### Node（任何支持 LSP 的编辑器）
 
@@ -174,7 +199,7 @@ npm install
 npm run dev
 ```
 
-演示里可以把鼠标放到依赖模式匹配收窄的变量上看类型，按 F12 跨文件跳转，看洞的目标类型，或者改出类型错误。
+演示里可以把鼠标放到依赖模式匹配收窄的变量上看类型，按 F12 跨文件跳转，看洞的目标类型，改出类型错误，按 Ctrl+. 拆分情况、自动填洞或生成定义，以及输入时的补全。
 
 ## 从源码构建
 
@@ -199,7 +224,7 @@ npm pack
 
 ## 测试
 
-测试包含向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口还检查路径、限时和并发隔离。常驻会话测试覆盖多模块增量加载、依赖错误定位、文件删除、重启恢复、请求排队与超时，以及悬停、跳转定义、洞和语义高亮查询。LSP 测试以子进程运行 `idris2-wasm-lsp --stdio`，用官方 JSON-RPC 客户端验证诊断、增量同步、悬停、跳转和语义高亮，包括非 ASCII 行的 UTF-16 位置换算。浏览器测试通过本地服务执行相同的语言案例，并通过 browser 入口验证常驻会话（含超过通道容量的分块传输），阻止外部请求。Monaco 演示的端到端测试（`node examples/monaco/test.mjs`）在 Chromium 中经 Monaco 内置 LSP 客户端验证诊断、悬停、跨文件跳转和语义高亮。
+测试包含向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口还检查路径、限时和并发隔离。常驻会话测试覆盖多模块增量加载、依赖错误定位、文件删除、重启恢复、请求排队与超时，悬停、跳转定义、洞和语义高亮查询，以及交互式编辑和补全。LSP 测试以子进程运行 `idris2-wasm-lsp --stdio`，用官方 JSON-RPC 客户端验证诊断、增量同步、悬停、跳转、语义高亮、代码操作和补全，包括非 ASCII 行的 UTF-16 位置换算。浏览器测试通过本地服务执行相同的语言案例，并通过 browser 入口验证常驻会话（含超过通道容量的分块传输），阻止外部请求。Monaco 演示的端到端测试（`node examples/monaco/test.mjs`）在 Chromium 中经 Monaco 内置 LSP 客户端验证诊断、悬停、跨文件跳转、语义高亮、代码操作（延迟计算）和补全。
 
 检查器入口位于 [checker/Checker.idr](https://github.com/lsby/idris2-wasm/blob/main/checker/Checker.idr)。一次性检查调用官方 `Idris.ModTree.buildDeps`；常驻模式用同一模块的公开函数（`getBuildMods`、`buildMods`、`ProcessIdr.process`）组合加载流程，省去 `buildDeps` 成功后把入口 TTC 连同全部导入重新读回的步骤，检查结果相同。Idris 本身的源码未作任何修改。构建细节和 Chez 的 FFI 修补代码见 [构建说明](https://github.com/lsby/idris2-wasm/blob/main/scripts/README.md)。
 

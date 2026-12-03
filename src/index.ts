@@ -16,7 +16,10 @@ export type {
   SemanticTokenKind,
   SourcePosition,
   SourceRange,
+  CompletionEntry,
+  CompletionKind,
 } from './query-types.js'
+export type { SourceEdit } from './edits.js'
 
 export type CheckOptions = {
   /** Virtual source files relative to the working directory. */

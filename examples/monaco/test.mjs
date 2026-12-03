@@ -26,6 +26,7 @@ try {
   const 页 = await 浏览器.newPage()
   const 页面错误 = []
   页.on('pageerror', (错误) => 页面错误.push(错误.message))
+  页.on('console', (消息) => process.env.DEBUG_DEMO && console.log('[page]', 消息.text()))
   await 页.goto(地址)
   await 页.waitForSelector('#status[data-ready="true"]', { timeout: 120000 })
 
@@ -37,10 +38,14 @@ try {
       .map((m) => [m.startLineNumber, m.severity, m.message])
   })
   assert.deepEqual(
-    初始.map(([行, 级别]) => [行, 级别]),
-    [[17, 2]],
+    初始.map(([行, 级别]) => [行, 级别]).sort((甲, 乙) => 甲[0] - 乙[0]),
+    [
+      [17, 2],
+      [25, 2],
+      [29, 2],
+    ],
   )
-  assert.match(初始[0][2], /shapes : List Shape\n-+\nrest : Double/)
+  assert.match(初始.find(([行]) => 行 === 17)?.[2] ?? '', /shapes : List Shape\n-+\nrest : Double/)
   结果.push('打开页面后自动检查，洞显示为提示')
 
   // 悬停在依赖模式匹配收窄的变量上。
@@ -91,7 +96,7 @@ try {
     }
     return null
   })
-  assert.deepEqual(错误, { 错误行: [21], 洞数: 1 })
+  assert.deepEqual(错误, { 错误行: [21], 洞数: 3 })
   结果.push('编辑后报告类型错误（定义出错的声明不算洞）')
 
   // 语义高亮生效：Idris 给出的绑定变量带斜体样式。
@@ -109,6 +114,77 @@ try {
   })
   assert.ok(语义.includes('xs') && 语义.includes('x'), JSON.stringify(语义))
   结果.push('语义高亮')
+
+  // 代码操作：Monaco 客户端支持延迟计算，选中操作后服务器才运行 Idris。
+  const 应用操作 = (行号, 词, 参数) =>
+    页.evaluate(
+      async ({ 行号, 词, 参数 }) => {
+        const { 编辑器, 模型 } = window.idrisDemo
+        const 主 = 模型.get('Main.idr')
+        编辑器.setModel(主)
+        编辑器.focus()
+        // 等上一次编辑引起的检查结束：检查中途到达的诊断会让编辑器重新计算代码操作，
+        // 正在应用的那一次就被取消了（Monaco 自身的行为）。
+        const 状态 = document.getElementById('status')
+        for (let 稳定 = 0, 次 = 0; 稳定 < 10 && 次 < 600; 次++) {
+          稳定 = 状态.textContent.startsWith('检查中') ? 0 : 稳定 + 1
+          await new Promise((r) => setTimeout(r, 100))
+        }
+        const 原文 = 主.getValue()
+        编辑器.setPosition({ lineNumber: 行号, column: 主.getLineContent(行号).indexOf(词) + 1 })
+        编辑器.trigger('test', 'editor.action.codeAction', 参数)
+        for (let 次 = 0; 次 < 300; 次++) {
+          if (主.getValue() !== 原文) return 主.getValue().split('\n')
+          await new Promise((r) => setTimeout(r, 100))
+        }
+        return null
+      },
+      { 行号, 词, 参数 },
+    )
+  // 先把第 20 行改回来，免得类型错误影响后面的操作。
+  await 页.evaluate(() => {
+    const { monaco, 模型 } = window.idrisDemo
+    const 主 = 模型.get('Main.idr')
+    const 列 = 主.getLineContent(20).indexOf('3') + 1
+    主.pushEditOperations([], [{ range: new monaco.Range(20, 列, 20, 列 + 1), text: '2' }], () => null)
+  })
+  let 行 = await 应用操作(25, 's =', { kind: 'refactor.rewrite', apply: 'first' })
+  assert.deepEqual(行?.slice(24, 26), [
+    'describe (Circle dbl) = ?describe_rhs_0',
+    'describe (Rect dbl dbl1) = ?describe_rhs_1',
+  ])
+  结果.push('代码操作：拆分情况')
+  行 = await 应用操作(30, '?pairUp_rhs', { kind: 'quickfix', apply: 'first' })
+  assert.equal(行?.[29], 'pairUp x y = (x, y)')
+  结果.push('代码操作：表达式搜索填洞')
+  行 = await 应用操作(33, 'swap', { kind: 'quickfix', apply: 'first' })
+  assert.equal(行?.[33], 'swap x = (snd x, fst x)')
+  结果.push('代码操作：生成定义')
+
+  // 补全：在文件末尾输入 "x = joi"，建议列表里有 joinV。
+  const 建议 = await 页.evaluate(async () => {
+    const { monaco, 编辑器, 模型 } = window.idrisDemo
+    const 主 = 模型.get('Main.idr')
+    const 末行 = 主.getLineCount()
+    主.pushEditOperations(
+      [],
+      [{ range: new monaco.Range(末行, 1, 末行, 1), text: '\nprobe : Nat -> Nat\nprobe = joi' }],
+      () => null,
+    )
+    编辑器.focus()
+    编辑器.setPosition({ lineNumber: 末行 + 2, column: 'probe = joi'.length + 1 })
+    编辑器.trigger('test', 'editor.action.triggerSuggest', null)
+    for (let 次 = 0; 次 < 100; 次++) {
+      const 标签 = [...document.querySelectorAll('.suggest-widget .monaco-list-row .label-name')].map(
+        (元素) => 元素.textContent,
+      )
+      if (标签.length > 0) return 标签
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    return []
+  })
+  assert.ok(建议.includes('joinV'), JSON.stringify(建议))
+  结果.push('补全')
 
   assert.deepEqual(页面错误, [])
   console.log(JSON.stringify({ Monaco演示: 结果 }))

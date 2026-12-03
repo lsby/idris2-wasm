@@ -206,6 +206,73 @@ assert.deepEqual(await 局部类型(22, 'p', 2), ['p : String', 'p : Payload S']
 assert.deepEqual((await 局部类型(26, 'ys', 2))[0], 'ys : Vect len a')
 会话结果.push('局部类型随上下文与依赖模式匹配收窄')
 
+// 交互式编辑：结果是对源码的修改，不写回文件。
+let 编辑源码 = [
+  'module Edit',
+  'import Data.Vect',
+  '',
+  'data Shape = Circle Double | Rect Double Double',
+  '',
+  'area : Shape -> Double',
+  'area s = ?area_rhs',
+  '',
+  'append : Vect n a -> Vect m a -> Vect (n + m) a',
+  '',
+  'sumAll : List Nat -> Nat',
+  'sumAll xs = ?t',
+  '',
+  'pair : a -> b -> (a, b)',
+  'pair x y = ?p',
+  '',
+].join('\n')
+await 会话.setFiles({ 'Edit.idr': 编辑源码 })
+assert.deepEqual(await 会话.caseSplit('Edit.idr', { line: 7, column: 6 }), [
+  {
+    range: { line: 7, column: 1, endLine: 7, endColumn: 19 },
+    newText: 'area (Circle dbl) = ?area_rhs_0\narea (Rect dbl dbl1) = ?area_rhs_1',
+  },
+])
+await assert.rejects(会话.caseSplit('Edit.idr', { line: 7, column: 1 }), /Can't split on area/)
+assert.deepEqual(await 会话.addClause('Edit.idr', { line: 9, column: 2 }), [
+  { range: { line: 9, column: 48, endLine: 9, endColumn: 48 }, newText: '\nappend xs ys = ?append_rhs' },
+])
+let 生成定义 = await 会话.generateDefinition('Edit.idr', { line: 9, column: 1 }, 2)
+assert.equal(生成定义.length, 2)
+assert.equal(生成定义[0]?.[0]?.newText, '\nappend [] ys = ys\nappend (x :: xs) ys = x :: append xs ys')
+会话结果.push('编辑：拆分情况、补子句、生成定义（多个候选）')
+
+assert.deepEqual(await 会话.searchExpression('Edit.idr', { line: 15, column: 13 }), [
+  [{ range: { line: 15, column: 12, endLine: 15, endColumn: 14 }, newText: '(x, y)' }],
+])
+assert.deepEqual(
+  (await 会话.intro('Edit.idr', { line: 15, column: 12 })).map((项): string | undefined => 项[0]?.newText),
+  ['(?p_0, ?p_1)'],
+)
+assert.deepEqual(await 会话.makeLemma('Edit.idr', { line: 12, column: 13 }), [
+  { range: { line: 10, column: 1, endLine: 10, endColumn: 1 }, newText: '\nt : List Nat -> Nat\n' },
+  { range: { line: 12, column: 13, endLine: 12, endColumn: 15 }, newText: 't xs' },
+])
+assert.match((await 会话.makeCase('Edit.idr', { line: 12, column: 13 }))[0]?.newText ?? '', /^sumAll xs = case _ of\n/)
+assert.match((await 会话.makeWith('Edit.idr', { line: 12, column: 13 }))[0]?.newText ?? '', /^sumAll xs with \(_\)\n/)
+await assert.rejects(会话.makeCase('Edit.idr', { line: 12, column: 1 }), /No hole at this position/)
+会话结果.push('编辑：填洞、细化、提取引理、case/with')
+
+let 全局补全 = await 会话.complete('Edit.idr', { line: 6, column: 10 })
+assert.deepEqual(
+  全局补全.find((项): boolean => 项.label === 'Shape'),
+  { label: 'Shape', name: 'Edit.Shape', kind: 'type', type: 'Type' },
+)
+assert.ok(全局补全.every((项): boolean => 项.label.startsWith('Sh')))
+await 会话.setFiles({ 'Edit.idr': 编辑源码 + 'probe : Nat\nprobe = Vect.len\n' })
+let 限定补全 = await 会话.complete('Edit.idr', { line: 17, column: 17 })
+assert.ok(限定补全.some((项): boolean => 项.name === 'Data.Vect.length'))
+assert.ok(限定补全.every((项): boolean => 项.kind !== 'local'))
+await 会话.setFiles({ 'Edit.idr': 编辑源码 })
+let 局部补全 = await 会话.complete('Edit.idr', { line: 15, column: 7 })
+// x 在右侧没有用到，取不到解出后的类型时不显示（而不是显示 ?_）。
+assert.deepEqual(局部补全[0], { label: 'x', name: 'x', kind: 'local', type: null })
+会话结果.push('补全：全局名字、命名空间限定与局部变量')
+
 // 修改后查询会自动重新加载。
 await 会话.setFiles({ 'Query.idr': 'module Query\n\nvalue : Nat\nvalue = 1\n' })
 assert.equal((await 会话.typeAt('Query.idr', { line: 4, column: 1 }))?.name, 'Query.value')

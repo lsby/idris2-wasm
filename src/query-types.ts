@@ -137,3 +137,15 @@ export function 转换高亮(原始: [number, number, number, number, SemanticTo
     name: 名字,
   }))
 }
+
+export type CompletionKind = 'local' | 'function' | 'type' | 'constructor'
+
+export type CompletionEntry = {
+  /** The text to insert (the unqualified name). */
+  label: string
+  /** Fully qualified name for globals. */
+  name: string
+  kind: CompletionKind
+  /** The type, when Idris can display it. */
+  type: string | null
+}

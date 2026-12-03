@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
+  type CodeAction,
+  type CompletionItem,
   createProtocolConnection,
   type Hover,
   type Location,
@@ -131,6 +133,79 @@ try {
   // 解码第一个标记：module 关键字。
   assert.deepEqual(标记.data.slice(0, 5), [0, 0, 6, 4, 0])
   LSP结果.push('语义高亮')
+
+  // 代码操作：客户端未声明延迟计算支持，服务器当场给出编辑。
+  let 编辑地址 = 根 + 'Edit.idr'
+  let 编辑源码 = [
+    'module Edit',
+    '',
+    'data Shape = Circle Double | Rect Double Double',
+    '',
+    'area : Shape -> Double',
+    'area s = ?area_rhs',
+    '',
+    'swap : (a, b) -> (b, a)',
+    '',
+    'pair : a -> b -> (a, b)',
+    'pair x y = ?p',
+    '',
+  ].join('\n')
+  let 编辑诊断 = 下一次诊断(编辑地址)
+  await 连接.sendNotification('textDocument/didOpen', {
+    textDocument: { uri: 编辑地址, languageId: 'idris', version: 1, text: 编辑源码 },
+  })
+  await 编辑诊断
+  let 操作 = async (行: number, 列: number): Promise<CodeAction[]> =>
+    (await 连接.sendRequest('textDocument/codeAction', {
+      textDocument: { uri: 编辑地址 },
+      range: { start: { line: 行, character: 列 }, end: { line: 行, character: 列 } },
+      context: { diagnostics: [] },
+    })) as CodeAction[]
+  let 新文本 = (动作: CodeAction | undefined): string[] =>
+    (动作?.edit?.changes?.[编辑地址] ?? []).map((项): string => 项.newText)
+
+  let 拆分 = (await 操作(5, 5)).find((项): boolean => 项.title === 'Case split on s')
+  assert.deepEqual(新文本(拆分), ['area (Circle dbl) = ?area_rhs_0\narea (Rect dbl dbl1) = ?area_rhs_1'])
+  assert.deepEqual(拆分?.edit?.changes?.[编辑地址]?.[0]?.range, {
+    start: { line: 5, character: 0 },
+    end: { line: 5, character: 'area s = ?area_rhs'.length },
+  })
+  LSP结果.push('代码操作：拆分情况')
+
+  let 声明操作 = await 操作(7, 0)
+  assert.deepEqual(新文本(声明操作.find((项): boolean => 项.title === 'Add a clause for swap')), [
+    '\nswap x = ?swap_rhs',
+  ])
+  assert.deepEqual(新文本(声明操作.find((项): boolean => 项.title === 'Generate a definition of swap')), [
+    '\nswap x = (snd x, fst x)',
+  ])
+  LSP结果.push('代码操作：补子句与生成定义')
+
+  let 洞操作 = await 操作(10, 12)
+  assert.deepEqual(新文本(洞操作.find((项): boolean => 项.title === 'Fill ?p by expression search')), ['(x, y)'])
+  assert.deepEqual(新文本(洞操作.find((项): boolean => 项.title.startsWith('Refine ?p'))), ['(?p_0, ?p_1)'])
+  assert.deepEqual(新文本(洞操作.find((项): boolean => 项.title === 'Lift ?p to a top-level lemma')), [
+    '\np : a -> b -> (a, b)\n',
+    'p x y',
+  ])
+  assert.equal((await 操作(1, 0)).length, 0)
+  LSP结果.push('代码操作：填洞、细化与提取引理')
+
+  // 补全：光标在 "area : Sh" 之后。
+  let 补全 = (await 连接.sendRequest('textDocument/completion', {
+    textDocument: { uri: 编辑地址 },
+    position: { line: 4, character: 'area : Sh'.length },
+  })) as CompletionItem[]
+  let 形状 = 补全.find((项): boolean => 项.label === 'Shape')
+  assert.equal(形状?.detail, 'Type')
+  assert.ok(补全.some((项): boolean => 项.label === 'Show'))
+  assert.ok(补全.some((项): boolean => 项.label === 'module' && 项.kind === 14))
+  let 局部补全 = (await 连接.sendRequest('textDocument/completion', {
+    textDocument: { uri: 编辑地址 },
+    position: { line: 10, character: 'pair x'.length },
+  })) as CompletionItem[]
+  assert.ok(局部补全.some((项): boolean => 项.label === 'x' && 项.kind === 6))
+  LSP结果.push('补全：全局名字、局部变量与关键字')
 
   // 依赖文件出错时，诊断发布到依赖文件。
   await writeFile(

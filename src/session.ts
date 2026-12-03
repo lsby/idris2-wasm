@@ -6,6 +6,7 @@ import {
   type HoverInfo,
   type SemanticToken,
   type SourcePosition,
+  type SourceRange,
   转换位置参数,
   转换高亮,
   转换定义,
@@ -13,6 +14,8 @@ import {
   转换悬停,
 } from './query-types.js'
 import { type Diagnostic, type 原始诊断, 校验路径, 转换诊断 } from './shared.js'
+import { type SourceEdit, 位置上的词, 插入引理声明, 替换行, 行后插入, 补全前缀 } from './edits.js'
+import type { CompletionEntry } from './query-types.js'
 import type { 工作线程消息 } from './session-runtime.js'
 
 export type SessionOptions = {
@@ -46,6 +49,15 @@ type 实例 = {
   设置活跃: (活跃: boolean) => void
   就绪: Promise<void>
   等待中: Map<number, { 完成: (消息: 工作线程消息 & { kind: 'response' }) => void; 失败: (错误: Error) => void }>
+}
+
+function 文本行(结果: unknown): string[] {
+  let 值 = 结果 as { kind: string; text?: string; lines?: string[] }
+  return 值.kind === 'lines' ? (值.lines ?? []) : (值.text ?? '').split('\n')
+}
+
+function 单行文本(结果: unknown): string {
+  return (结果 as { text?: string }).text ?? ''
 }
 
 function 转义(文本: string): string {
@@ -149,6 +161,140 @@ export class IdrisSession {
   /** Semantic highlighting for the module, from Idris's own elaboration. */
   async highlight(file: string): Promise<SemanticToken[]> {
     return 转换高亮((await this.#查询(file, `(:highlight ${转义(file)})`)) as Parameters<typeof 转换高亮>[0])
+  }
+
+  // 交互式编辑 ---------------------------------------------------------------
+  // 结果是对 file 的修改，调用方决定是否应用。Idris 无法完成时 Promise 拒绝，消息来自 Idris。
+
+  /** Split the pattern variable under the position into one clause per constructor. */
+  async caseSplit(file: string, position: SourcePosition): Promise<SourceEdit[]> {
+    let 词 = this.#取词(file, position, '变量')
+    let [结果] = await this.#编辑(file, [
+      `(:case-split ${转义(file)} ${position.line} ${词.范围.column} ${转义(词.词)})`,
+    ])
+    return [替换行(this.#文本(file), position.line, 文本行(结果))]
+  }
+
+  /** Add a clause skeleton for the declaration under the position. */
+  async addClause(file: string, position: SourcePosition): Promise<SourceEdit[]> {
+    let 词 = this.#取词(file, position, '名字')
+    let [结果] = await this.#编辑(file, [`(:add-clause ${转义(file)} ${position.line} ${转义(词.词)})`])
+    return [行后插入(this.#文本(file), position.line, 文本行(结果))]
+  }
+
+  /** Search for complete definitions of the declaration under the position. Each alternative is one edit list. */
+  async generateDefinition(file: string, position: SourcePosition, alternatives = 1): Promise<SourceEdit[][]> {
+    let 词 = this.#取词(file, position, '名字')
+    let 结果 = await this.#编辑(
+      file,
+      [`(:generate-def ${转义(file)} ${position.line} ${转义(词.词)})`],
+      '(:generate-def-next)',
+      alternatives,
+    )
+    return 结果.map((项): SourceEdit[] => [行后插入(this.#文本(file), position.line, 文本行(项))])
+  }
+
+  /** Search for expressions that fill the hole under the position. */
+  async searchExpression(file: string, position: SourcePosition, alternatives = 1): Promise<SourceEdit[][]> {
+    let 洞 = this.#取洞(file, position)
+    let 结果 = await this.#编辑(
+      file,
+      [`(:expr-search ${转义(file)} ${position.line} ${转义(洞.名字)})`],
+      '(:expr-search-next)',
+      alternatives,
+    )
+    return 结果.map((项): SourceEdit[] => [{ range: 洞.范围, newText: 单行文本(项) }])
+  }
+
+  /** Refine the hole under the position with the constructors of its type. Each alternative is one edit list. */
+  async intro(file: string, position: SourcePosition): Promise<SourceEdit[][]> {
+    let 洞 = this.#取洞(file, position)
+    let [结果] = await this.#编辑(file, [`(:intro ${转义(file)} ${position.line} ${转义(洞.名字)})`])
+    let 候选 = (结果 as { items?: string[] }).items ?? []
+    return 候选.map((项): SourceEdit[] => [{ range: 洞.范围, newText: 项 }])
+  }
+
+  /** Lift the hole under the position into a new top-level lemma. */
+  async makeLemma(file: string, position: SourcePosition): Promise<SourceEdit[]> {
+    let 洞 = this.#取洞(file, position)
+    let [结果] = await this.#编辑(file, [`(:make-lemma ${转义(file)} ${position.line} ${转义(洞.名字)})`])
+    let 引理 = 结果 as { name: string; type: string; application: string }
+    // 声明插在洞之前的行，两处修改互不重叠。
+    return [
+      插入引理声明(this.#文本(file), position.line, `${引理.name} : ${引理.type}`),
+      { range: 洞.范围, newText: 引理.application },
+    ]
+  }
+
+  /** Replace the clause of the hole under the position with a `case` block. */
+  async makeCase(file: string, position: SourcePosition): Promise<SourceEdit[]> {
+    let 洞 = this.#取洞(file, position)
+    let [结果] = await this.#编辑(file, [`(:make-case ${转义(file)} ${position.line} ${转义(洞.名字)})`])
+    return [替换行(this.#文本(file), position.line, 文本行(结果))]
+  }
+
+  /** Replace the clause of the hole under the position with a `with` block. */
+  async makeWith(file: string, position: SourcePosition): Promise<SourceEdit[]> {
+    let 洞 = this.#取洞(file, position)
+    let [结果] = await this.#编辑(file, [`(:make-with ${转义(file)} ${position.line} ${转义(洞.名字)})`])
+    return [替换行(this.#文本(file), position.line, 文本行(结果))]
+  }
+
+  /**
+   * Names that complete the identifier before the position: local variables of the current
+   * declaration first, then visible globals. Uses the last loaded state of `file` without
+   * re-checking, so completion keeps working while the file is being edited.
+   */
+  async complete(file: string, position: SourcePosition): Promise<CompletionEntry[]> {
+    let [行, 列] = 转换位置参数(position)
+    校验路径(file)
+    return await this.#排队(async (): Promise<CompletionEntry[]> => {
+      if (this.#已加载 !== file) await this.#加载(file)
+      let 前缀 = 补全前缀(this.#文本(file), position)
+      let 回答 = await this.#请求(`(:complete ${转义(file)} ${行} ${列} ${转义(前缀)})`)
+      return 回答.result as CompletionEntry[]
+    })
+  }
+
+  #文本(文件: string): string {
+    let 文本 = this.#文件.get(文件)
+    if (文本 === undefined) throw new Error(`Unknown source file: ${文件}`)
+    return 文本
+  }
+
+  #取词(文件: string, 位置: SourcePosition, 说明: string): { 词: string; 范围: SourceRange } {
+    转换位置参数(位置)
+    let 结果 = 位置上的词(this.#文本(文件), 位置)
+    if (结果 === null || 结果.词.startsWith('?'))
+      throw new Error(`No ${说明 === '变量' ? 'variable' : 'name'} at this position`)
+    return 结果
+  }
+
+  #取洞(文件: string, 位置: SourcePosition): { 名字: string; 范围: SourceRange } {
+    转换位置参数(位置)
+    let 结果 = 位置上的词(this.#文本(文件), 位置)
+    if (结果 === null || 结果.词.startsWith('?') === false) throw new Error('No hole at this position')
+    return { 名字: 结果.词.slice(1), 范围: 结果.范围 }
+  }
+
+  /** 在同一个排队任务里执行一个编辑命令，以及最多 次数-1 次“下一个结果”。 */
+  async #编辑(文件: string, 命令: string[], 下一个?: string, 次数 = 1): Promise<unknown[]> {
+    校验路径(文件)
+    if (Number.isSafeInteger(次数) === false || 次数 < 1) throw new Error('alternatives must be a positive integer')
+    return await this.#排队(async (): Promise<unknown[]> => {
+      if (this.#已加载 !== 文件 || this.#已过期 === true) await this.#加载(文件)
+      let 结果: unknown[] = []
+      for (let 项 of 命令) 结果.push((await this.#请求(项)).result)
+      if (下一个 !== undefined)
+        while (结果.length < 次数) {
+          try {
+            结果.push((await this.#请求(下一个)).result)
+          } catch {
+            break // 没有更多结果
+          }
+        }
+      return 结果
+    })
   }
 
   /** Stop the instance. Later requests start a new one with the same files. */

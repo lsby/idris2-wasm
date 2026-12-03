@@ -38,6 +38,7 @@ import TTImp.Elab.Check
 import TTImp.TTImp
 import Libraries.Text.PrettyPrint.Prettyprinter.Doc
 import Libraries.Data.PosMap
+import Libraries.Data.WithDefault
 import Protocol.IDE.Decoration
 import Protocol.SExp
 import System
@@ -427,6 +428,140 @@ holesJson = do
           ++ ",\"type\":" ++ richJson syntaxSpan (pretty hole.type)
           ++ ",\"context\":[" ++ joinBy "," (map premise hole.context) ++ "]}"
 
+-- 编辑命令 -----------------------------------------------------------------
+-- 调用 Idris 自己的交互式编辑（与 IDE 模式、REPL 相同），不写文件，只返回结果，
+-- 由调用方决定替换源码的哪一部分。行列与 EditCmd 一致，从 1 开始。
+
+-- 代码按不限宽度排版，避免长表达式被折行。
+plainText : Doc ann -> String
+plainText doc = go (layoutPretty (MkLayoutOptions Unbounded) doc) []
+  where
+    go : SimpleDocStream ann -> List String -> String
+    go SEmpty acc = fastConcat (reverse acc)
+    go (SChar c rest) acc = go rest (singleton c :: acc)
+    go (SText _ t rest) acc = go rest (t :: acc)
+    go (SLine i rest) acc = go rest (("\n" ++ pack (replicate (integerToNat (cast i)) ' ')) :: acc)
+    go (SAnnPush _ rest) acc = go rest acc
+    go (SAnnPop rest) acc = go rest acc
+
+stringList : List String -> String
+stringList items = "[" ++ joinBy "," (map jsonString items) ++ "]"
+
+editJson : EditResult -> Core String
+editJson (DisplayEdit doc) = pure $ "{\"kind\":\"text\",\"text\":" ++ jsonString (plainText doc) ++ "}"
+editJson (EditError doc) = throw (GenericMsg EmptyFC (plainText doc))
+editJson (MadeLemma _ n ty app)
+    = pure $ "{\"kind\":\"lemma\",\"name\":" ++ jsonString (show n) ++ ",\"type\":" ++ jsonString (show ty)
+          ++ ",\"application\":" ++ jsonString app ++ "}"
+editJson (MadeWith _ ls) = pure $ "{\"kind\":\"lines\",\"lines\":" ++ stringList ls ++ "}"
+editJson (MadeCase _ ls) = pure $ "{\"kind\":\"lines\",\"lines\":" ++ stringList ls ++ "}"
+editJson (MadeIntro (x ::: xs)) = pure $ "{\"kind\":\"choices\",\"items\":" ++ stringList (x :: xs) ++ "}"
+
+runEdit : {auto c : Ref Ctxt Defs} ->
+          {auto s : Ref Syn SyntaxInfo} ->
+          {auto m : Ref MD Metadata} ->
+          {auto u : Ref UST UState} ->
+          {auto o : Ref ROpts REPLOpts} ->
+          EditCmd -> Core String
+runEdit cmd = do
+  result <- process (Editing cmd)
+  case result of
+    Edited edit => okWith <$> editJson edit
+    REPLError doc => throw (GenericMsg EmptyFC (plainText doc))
+    _ => throw (GenericMsg EmptyFC "Unexpected edit result")
+
+userName : String -> Name
+userName str = UN (Basic str)
+
+-- 补全 -------------------------------------------------------------------
+
+nameKind : Def -> String
+nameKind (TCon {}) = "type"
+nameKind (DCon {}) = "constructor"
+nameKind _ = "function"
+
+-- 前缀可以带命名空间限定，如 Vect.le：根名字以 le 开头，命名空间以 Vect 结尾。
+matchesPrefix : Maybe String -> String -> Name -> Bool
+matchesPrefix qualifier root (NS ns (UN (Basic r)))
+    = isPrefixOf root r && maybe True (\q => isSuffixOf q (showNSWithSep "." ns)) qualifier
+matchesPrefix Nothing root (UN (Basic r)) = isPrefixOf root r
+matchesPrefix _ _ _ = False
+
+isOperator : String -> Bool
+isOperator str = maybe False isOpChar (head' (unpack str))
+
+-- displayType 给出 "名字 : 类型"，只取类型部分。
+dropSignatureName : String -> String
+dropSignatureName str = case break (== ':') (unpack str) of
+  (_, ':' :: ' ' :: rest) => pack rest
+  _ => str
+
+rootString : Name -> String
+rootString n = case userNameRoot n of
+  Just (Basic r) => r
+  _ => nameRoot n
+
+completeJson : {auto c : Ref Ctxt Defs} ->
+               {auto s : Ref Syn SyntaxInfo} ->
+               {auto m : Ref MD Metadata} ->
+               FilePos -> String -> Core String
+completeJson pos prefixText = do
+  defs <- get Ctxt
+  meta <- get MD
+  let parts = split (== '.') prefixText
+  let root = last parts
+  -- 运算符名字只在前缀本身是运算符字符时列出。
+  let operatorPrefix = isOperator root
+  let qualifier = if length (forget parts) > 1
+                     then Just (joinBy "." (init parts))
+                     else Nothing
+  -- 局部变量：当前声明（最近一个不晚于光标的类型声明）之后、光标之前出现的名字。
+  let declStart = foldl max (0, 0) (filter (<= pos) (map (startOf . fst) (tydecls meta)))
+  let localEntries = filter (\entry => let start = startOf (fst entry) in
+                                         start >= declStart && start <= pos
+                                         && not (isNamespaced (fst (snd entry)))
+                                         && isPrefixOf root (rootString (fst (snd entry))))
+                            (names meta)
+  locals <- traverse (localItem defs) (nubBy (\a, b => rootString (fst (snd a)) == rootString (fst (snd b)))
+                                             (reverse localEntries))
+  all <- allNames (gamma defs)
+  let candidates = take 400 $ sortBy (compare `on` (length . rootString))
+                     (filter (\n => isUserName n && matchesPrefix qualifier root n
+                                    && not (isPrefixOf "_" (rootString n))
+                                    && (operatorPrefix || not (isOperator (rootString n)))) all)
+  globals <- traverse (globalItem defs) candidates
+  let globalItems = take 200 (mapMaybe id globals)
+  pure ("[" ++ joinBy "," (if isJust qualifier then globalItems else locals ++ globalItems) ++ "]")
+  where
+    startOf : NonEmptyFC -> FilePos
+    startOf (_, start, _) = start
+
+    localItem : Defs -> (NonEmptyFC, (Name, Nat, ClosedTerm)) -> Core String
+    localItem defs ((_, start, _), (n, _, ty)) = do
+      doc <- displayTerm defs ty
+      -- 与悬停相同：绑定处类型未解时改用之后的出现处；仍未解就不显示类型。
+      solved <- if isInfixOf "?_" (show doc)
+                   then maybe (pure Nothing) (\t => Just <$> displayTerm defs t) !(laterLocalType start n)
+                   else pure (Just doc)
+      let tyText = case solved of
+            Just d => if isInfixOf "?_" (show d) then "null" else jsonString (plainText d)
+            Nothing => "null"
+      pure $ "{\"label\":" ++ jsonString (rootString n) ++ ",\"name\":" ++ jsonString (rootString n)
+          ++ ",\"kind\":\"local\",\"type\":" ++ tyText ++ "}"
+
+    globalItem : Defs -> Name -> Core (Maybe String)
+    globalItem defs n = do
+      Just gdef <- lookupCtxtExact n (gamma defs)
+        | Nothing => pure Nothing
+      if not (visibleIn (currentNS defs) n (collapseDefault (visibility gdef)))
+         then pure Nothing
+         else do
+           ty <- catch (Just <$> displayType True defs (n, 0, gdef)) (\_ => pure Nothing)
+           let tyText = maybe "null" (\d => jsonString (dropSignatureName (plainText d))) ty
+           pure $ Just $ "{\"label\":" ++ jsonString (rootString n) ++ ",\"name\":" ++ jsonString (show n)
+               ++ ",\"kind\":" ++ jsonString (nameKind (definition gdef)) ++ ",\"type\":" ++ tyText ++ "}"
+
+
 requireLoaded : {auto o : Ref ROpts REPLOpts} -> String -> Core ()
 requireLoaded file = do
   opts <- get ROpts
@@ -458,6 +593,35 @@ runCommand (SExpList [SymbolAtom "highlight", StringAtom file]) = do
   requireLoaded file
   okWith <$> highlightJson
 runCommand (SExpList [SymbolAtom "holes"]) = okWith <$> holesJson
+runCommand (SExpList [SymbolAtom "complete", StringAtom file, IntegerAtom line, IntegerAtom col, StringAtom prefixText]) = do
+  requireLoaded file
+  okWith <$> completeJson (cast line, cast col) prefixText
+runCommand (SExpList [SymbolAtom "case-split", StringAtom file, IntegerAtom line, IntegerAtom col, StringAtom name]) = do
+  requireLoaded file
+  runEdit (CaseSplit False (cast line) (cast col) (userName name))
+runCommand (SExpList [SymbolAtom "add-clause", StringAtom file, IntegerAtom line, StringAtom name]) = do
+  requireLoaded file
+  runEdit (AddClause False (cast line) (userName name))
+runCommand (SExpList [SymbolAtom "expr-search", StringAtom file, IntegerAtom line, StringAtom name]) = do
+  requireLoaded file
+  runEdit (ExprSearch False (cast line) (userName name) [])
+runCommand (SExpList [SymbolAtom "expr-search-next"]) = runEdit ExprSearchNext
+runCommand (SExpList [SymbolAtom "generate-def", StringAtom file, IntegerAtom line, StringAtom name]) = do
+  requireLoaded file
+  runEdit (GenerateDef False (cast line) (userName name) 0)
+runCommand (SExpList [SymbolAtom "generate-def-next"]) = runEdit GenerateDefNext
+runCommand (SExpList [SymbolAtom "make-lemma", StringAtom file, IntegerAtom line, StringAtom name]) = do
+  requireLoaded file
+  runEdit (MakeLemma False (cast line) (userName name))
+runCommand (SExpList [SymbolAtom "make-case", StringAtom file, IntegerAtom line, StringAtom name]) = do
+  requireLoaded file
+  runEdit (MakeCase False (cast line) (userName name))
+runCommand (SExpList [SymbolAtom "make-with", StringAtom file, IntegerAtom line, StringAtom name]) = do
+  requireLoaded file
+  runEdit (MakeWith False (cast line) (userName name))
+runCommand (SExpList [SymbolAtom "intro", StringAtom file, IntegerAtom line, StringAtom name]) = do
+  requireLoaded file
+  runEdit (Intro False (cast line) (userName name))
 runCommand _ = pure (failWith "Unknown command")
 
 serveLoop : {auto c : Ref Ctxt Defs} ->

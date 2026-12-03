@@ -21,6 +21,17 @@ totalArea shapes = ?rest
 -- 改成 Vect 3 Nat 试试类型错误。
 three : Vect 2 Nat
 three = [1, 2]
+
+-- 光标放在 s 上按 Ctrl+. 拆分情况。
+describe : Shape -> String
+describe s = ?describe_rhs
+
+-- 光标放在 ?pairUp_rhs 上按 Ctrl+. 自动填洞。
+pairUp : a -> b -> (a, b)
+pairUp x y = ?pairUp_rhs
+
+-- 光标放在 swap 上按 Ctrl+. 生成定义；在空行输入名字的开头试试补全。
+swap : (a, b) -> (b, a)
 `,
   'Shapes.idr': `module Shapes
 

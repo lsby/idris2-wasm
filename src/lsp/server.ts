@@ -2,6 +2,10 @@
 //
 // 位置换算：LSP 的行列从 0 开始、列按 UTF-16 计；会话接口的行列从 1 开始、列按码点计。
 import {
+  type CodeAction,
+  CodeActionKind,
+  type CompletionItem,
+  CompletionItemKind,
   type Connection,
   type Diagnostic as LspDiagnostic,
   DiagnosticSeverity,
@@ -11,11 +15,13 @@ import {
   type Location,
   type Range,
   SemanticTokensBuilder,
+  type TextEdit,
   TextDocumentSyncKind,
 } from 'vscode-languageserver'
 import { TextDocument } from 'vscode-languageserver-textdocument'
 import type { DiagnosticLocation } from '../shared.js'
-import type { RichText, SemanticTokenKind, SourceRange } from '../query-types.js'
+import { type SourceEdit, 位置上的词 } from '../edits.js'
+import type { CompletionKind, RichText, SemanticTokenKind, SourcePosition, SourceRange } from '../query-types.js'
 import type { IdrisSession } from '../session.js'
 
 export type LanguageServerOptions = {
@@ -85,6 +91,7 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
   // 每个入口最近一次检查得到的诊断（按文件），同一文件的结果合并后发布。
   let 诊断表 = new Map<string, Map<string, LspDiagnostic[]>>()
   let 支持刷新语义 = false
+  let 支持延迟编辑 = false
   let 改动序号 = 0
   let 待检查 = new Set<string>()
   let 计时器: ReturnType<typeof setTimeout> | undefined
@@ -207,6 +214,7 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
   connection.onInitialize((参数: InitializeParams): InitializeResult => {
     根 = 参数.workspaceFolders?.[0]?.uri ?? 参数.rootUri ?? options.rootUri ?? null
     支持刷新语义 = 参数.capabilities.workspace?.semanticTokens?.refreshSupport === true
+    支持延迟编辑 = 参数.capabilities.textDocument?.codeAction?.resolveSupport?.properties.includes('edit') === true
     if (根 !== null && 根.endsWith('/') === false) 根 += '/'
     return {
       capabilities: {
@@ -214,6 +222,11 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
         hoverProvider: true,
         definitionProvider: true,
         semanticTokensProvider: { legend: { tokenTypes, tokenModifiers: [] }, full: true },
+        codeActionProvider: {
+          codeActionKinds: [CodeActionKind.QuickFix, CodeActionKind.RefactorRewrite],
+          resolveProvider: true,
+        },
+        completionProvider: { triggerCharacters: ['.'] },
       },
       serverInfo: { name: 'idris2-wasm' },
     }
@@ -341,6 +354,213 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
       记录错误(错误)
     }
     return 构建.build()
+  })
+
+  // 代码操作 ---------------------------------------------------------------
+  // 按光标处的内容列出 Idris 的交互式编辑。客户端支持延迟计算时只在选中后才运行 Idris
+  // （表达式搜索、生成定义可能较慢），否则当场计算并去掉失败的项。
+
+  type 编辑种类 =
+    'case-split' | 'add-clause' | 'generate-def' | 'expr-search' | 'make-lemma' | 'make-case' | 'make-with' | 'intro'
+  type 操作数据 = { 种类: 编辑种类; 文件: string; 位置: SourcePosition }
+
+  function 转文本修改(文件: string, 修改: SourceEdit[]): TextEdit[] {
+    return 修改.map((项): TextEdit => ({ range: 转范围(文件, 项.range), newText: 项.newText }))
+  }
+
+  async function 计算编辑(数据: 操作数据): Promise<SourceEdit[]> {
+    let { 种类, 文件, 位置 } = 数据
+    switch (种类) {
+      case 'case-split':
+        return await 会话.caseSplit(文件, 位置)
+      case 'add-clause':
+        return await 会话.addClause(文件, 位置)
+      case 'generate-def':
+        return (await 会话.generateDefinition(文件, 位置))[0] ?? []
+      case 'expr-search':
+        return (await 会话.searchExpression(文件, 位置))[0] ?? []
+      case 'make-lemma':
+        return await 会话.makeLemma(文件, 位置)
+      case 'make-case':
+        return await 会话.makeCase(文件, 位置)
+      case 'make-with':
+        return await 会话.makeWith(文件, 位置)
+      case 'intro':
+        return (await 会话.intro(文件, 位置))[0] ?? []
+    }
+  }
+
+  function 带编辑(操作: CodeAction, 文件: string, 修改: SourceEdit[]): CodeAction {
+    return { ...操作, edit: { changes: { [地址(文件)]: 转文本修改(文件, 修改) } } }
+  }
+
+  connection.onCodeAction(async (参数): Promise<CodeAction[]> => {
+    let 文件 = 路径(参数.textDocument.uri)
+    if (文件 === null) return []
+    let 位置 = 会话位置(文件, 参数.range.start)
+    let 词 = 位置上的词(内容.get(文件) ?? '', 位置)
+    if (词 === null) return []
+    let 行 = 行文本(文件, 位置.line - 1)
+    let 候选: { 标题: string; 种类: 编辑种类; 类别: string }[] = []
+    let 立即: CodeAction[] = []
+    if (词.词.startsWith('?')) {
+      let 洞 = 词.词
+      候选.push(
+        { 标题: `Fill ${洞} by expression search`, 种类: 'expr-search', 类别: CodeActionKind.QuickFix },
+        { 标题: `Lift ${洞} to a top-level lemma`, 种类: 'make-lemma', 类别: CodeActionKind.RefactorRewrite },
+        {
+          标题: `Replace the clause with a case block on ${洞}`,
+          种类: 'make-case',
+          类别: CodeActionKind.RefactorRewrite,
+        },
+        {
+          标题: `Replace the clause with a with block on ${洞}`,
+          种类: 'make-with',
+          类别: CodeActionKind.RefactorRewrite,
+        },
+      )
+      // 客户端支持延迟计算时，列表只根据文本得出、立即返回：列表请求如果排在后台检查后面，
+      // 检查结束、诊断更新时编辑器会重新请求，用户刚打开的菜单就被替换掉了。
+      if (支持延迟编辑 === true)
+        候选.push({ 标题: `Refine ${洞} with a constructor`, 种类: 'intro', 类别: CodeActionKind.QuickFix })
+      else
+        try {
+          for (let 修改 of await 会话.intro(文件, 位置))
+            立即.push(
+              带编辑({ title: `Refine ${洞} to ${修改[0]?.newText ?? ''}`, kind: CodeActionKind.QuickFix }, 文件, 修改),
+            )
+        } catch {
+          // 这个洞的类型没有可用的构造器。
+        }
+    } else if (
+      new RegExp(`^\\s*${转义正则(词.词)}\\s*:`).test(行) &&
+      词.范围.column - 1 === 行.length - 行.trimStart().length
+    ) {
+      // 类型声明行上的名字：还没有定义时可以补子句或生成定义。
+      if (已有定义(文件, 词.词, 位置.line) === false)
+        候选.push(
+          { 标题: `Generate a definition of ${词.词}`, 种类: 'generate-def', 类别: CodeActionKind.QuickFix },
+          { 标题: `Add a clause for ${词.词}`, 种类: 'add-clause', 类别: CodeActionKind.QuickFix },
+        )
+    } else {
+      // 子句左侧（= 之前、不是函数名本身）的变量可以拆分情况。
+      let 等号 = [...行].findIndex(
+        (字符, 下标, 全部): boolean => 字符 === '=' && 全部[下标 + 1] !== '=' && 全部[下标 - 1] !== '=',
+      )
+      let 首词结束 = 行.length - 行.trimStart().length + (行.trimStart().split(/\s/)[0]?.length ?? 0)
+      if (等号 !== -1 && 词.范围.column - 1 < 等号 && 词.范围.column - 1 >= 首词结束 && /^\p{Ll}|^_/u.test(词.词))
+        候选.push({ 标题: `Case split on ${词.词}`, 种类: 'case-split', 类别: CodeActionKind.RefactorRewrite })
+    }
+    // 表达式搜索和生成定义是这两处最常用的操作，标为首选（编辑器的“自动修复”会选它们）。
+    let 延迟 = 候选.map((项): CodeAction => ({
+      title: 项.标题,
+      kind: 项.类别,
+      ...(项.种类 === 'expr-search' || 项.种类 === 'generate-def' ? { isPreferred: true } : {}),
+      data: { 种类: 项.种类, 文件, 位置 } satisfies 操作数据,
+    }))
+    if (支持延迟编辑 === true) return [...延迟, ...立即]
+    let 已计算: CodeAction[] = []
+    for (let 操作 of 延迟) {
+      try {
+        let { data: 数据, ...其余 } = 操作
+        已计算.push(带编辑(其余, 文件, await 计算编辑(数据 as 操作数据)))
+      } catch {
+        // Idris 无法完成的操作不列出。
+      }
+    }
+    return [...已计算, ...立即]
+  })
+
+  connection.onCodeActionResolve(async (操作): Promise<CodeAction> => {
+    let 数据 = 操作.data as 操作数据 | undefined
+    if (数据 === undefined) return 操作
+    try {
+      return 带编辑(操作, 数据.文件, await 计算编辑(数据))
+    } catch (错误) {
+      // 用通知而不是请求：不是所有客户端都处理 window/showMessageRequest。
+      let 消息 = 错误 instanceof Error ? 错误.message : String(错误)
+      connection.console.warn(消息)
+      void connection.sendNotification('window/showMessage', { type: 2, message: 消息 })
+      return 操作
+    }
+  })
+
+  function 转义正则(文本: string): string {
+    return 文本.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  }
+
+  // 声明之后是否已经有以这个名字开头的子句。
+  function 已有定义(文件: string, 名字: string, 声明行: number): boolean {
+    let 模式 = new RegExp(`^\\s*${转义正则(名字)}(\\s|$)`)
+    return (内容.get(文件) ?? '')
+      .split('\n')
+      .slice(声明行)
+      .some((行): boolean => 模式.test(行) && /^\s*\S+\s*:/.test(行) === false)
+  }
+
+  // 补全 -------------------------------------------------------------------
+
+  const 关键字 = [
+    'module',
+    'import',
+    'public',
+    'export',
+    'private',
+    'data',
+    'record',
+    'interface',
+    'implementation',
+    'where',
+    'let',
+    'in',
+    'case',
+    'of',
+    'if',
+    'then',
+    'else',
+    'do',
+    'with',
+    'namespace',
+    'parameters',
+    'mutual',
+    'total',
+    'partial',
+    'covering',
+    'constructor',
+    'auto',
+    'default',
+    'impossible',
+    'rewrite',
+  ]
+  const 补全种类: Record<CompletionKind, CompletionItemKind> = {
+    local: CompletionItemKind.Variable,
+    function: CompletionItemKind.Function,
+    type: CompletionItemKind.Class,
+    constructor: CompletionItemKind.Constructor,
+  }
+
+  connection.onCompletion(async (参数): Promise<CompletionItem[]> => {
+    let 文件 = 路径(参数.textDocument.uri)
+    if (文件 === null) return []
+    let 位置 = 会话位置(文件, 参数.position)
+    try {
+      let 条目 = await 会话.complete(文件, 位置)
+      let 结果: CompletionItem[] = 条目.map((项, 下标): CompletionItem => ({
+        label: 项.label,
+        kind: 补全种类[项.kind],
+        ...(项.type === null ? {} : { detail: 项.type }),
+        ...(项.kind === 'local' ? {} : { labelDetails: { description: 项.name } }),
+        sortText: String(下标).padStart(5, '0'),
+      }))
+      // 没有命名空间限定时补上关键字。
+      let 行 = 行文本(文件, 参数.position.line).slice(0, 参数.position.character)
+      if (/\.[\p{L}\p{N}_']*$/u.test(行) === false)
+        for (let 词 of 关键字) 结果.push({ label: 词, kind: CompletionItemKind.Keyword, sortText: '9' + 词 })
+      return 结果
+    } catch (错误) {
+      记录错误(错误)
+      return []
+    }
   })
 
   connection.onShutdown(async (): Promise<void> => {
