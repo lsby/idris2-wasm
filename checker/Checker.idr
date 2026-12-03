@@ -14,6 +14,7 @@ import Core.InitPrimitives
 import Core.LinearCheck
 import Core.Metadata
 import Core.Name
+import Core.Normalise
 import Core.TT
 import Core.Unify
 import Data.String
@@ -295,7 +296,7 @@ localName nm = UN (maybe (Basic (nameRoot nm)) id (userNameRoot nm))
 laterLocalType : {auto c : Ref Ctxt Defs} ->
                  {auto s : Ref Syn SyntaxInfo} ->
                  {auto m : Ref MD Metadata} ->
-                 FilePos -> Name -> Core (Maybe (Doc IdrisSyntax))
+                 FilePos -> Name -> Core (Maybe ClosedTerm)
 laterLocalType pos n = do
   meta <- get MD
   defs <- get Ctxt
@@ -309,11 +310,11 @@ laterLocalType pos n = do
     startOf : NonEmptyFC -> FilePos
     startOf (_, start, _) = start
 
-    firstSolved : Defs -> List (NonEmptyFC, (Name, Nat, ClosedTerm)) -> Core (Maybe (Doc IdrisSyntax))
+    firstSolved : Defs -> List (NonEmptyFC, (Name, Nat, ClosedTerm)) -> Core (Maybe ClosedTerm)
     firstSolved _ [] = pure Nothing
     firstSolved defs ((_, (_, _, ty)) :: rest) = do
       doc <- displayTerm defs ty
-      if isInfixOf "?_" (show doc) then firstSolved defs rest else pure (Just doc)
+      if isInfixOf "?_" (show doc) then firstSolved defs rest else pure (Just ty)
 
 typeAtJson : {auto c : Ref Ctxt Defs} ->
              {auto s : Ref Syn SyntaxInfo} ->
@@ -328,14 +329,20 @@ typeAtJson pos = do
   -- 局部条目，那种情况按全局名字处理，才能带上文档。
   local <- findTypeAt (\fc, _ => within pos fc)
   case filter (not . isNamespaced . fst) local of
-    Just (n, _, ty) => do
-      bindingDoc <- displayTerm defs ty
-      tyDoc <- if isInfixOf "?_" (show bindingDoc)
-                  then maybe bindingDoc id <$> laterLocalType pos n
-                  else pure bindingDoc
+    Just (n, _, recorded) => do
+      bindingDoc <- displayTerm defs recorded
+      ty <- if isInfixOf "?_" (show bindingDoc)
+               then maybe recorded id <$> laterLocalType pos n
+               else pure recorded
+      -- 显示归约后的类型：依赖模式匹配在分支里收窄的类型（如 if True then Nat else String）
+      -- 归约后才是实际的 Nat。归约前后不同时把原样也返回。
+      raw <- displayTerm defs ty
+      reduced <- displayTerm defs !(normalise defs Env.empty ty)
+      let label = pretty0 (localName n) <++> colon
+      let unreduced = if show raw == show reduced then "null" else richJson syntaxSpan (label <++> raw)
       pure $ "{\"name\":" ++ jsonString (show (localName n)) ++ ",\"range\":" ++ rangeJson nfc
-          ++ ",\"local\":true,\"type\":" ++ richJson syntaxSpan (pretty0 (localName n) <++> colon <++> tyDoc)
-          ++ ",\"docs\":null}"
+          ++ ",\"local\":true,\"type\":" ++ richJson syntaxSpan (label <++> reduced)
+          ++ ",\"unreduced\":" ++ unreduced ++ ",\"docs\":null}"
     Nothing => do
       globals <- lookupCtxtName name (gamma defs)
       case globals of
@@ -349,7 +356,7 @@ typeAtJson pos = do
                           if isPrefixOf "{\"text\":\"\"" text then "null" else text
           pure $ "{\"name\":" ++ jsonString (show full) ++ ",\"range\":" ++ rangeJson nfc
               ++ ",\"local\":false,\"type\":" ++ richJson syntaxSpan (vsep tys)
-              ++ ",\"docs\":" ++ docsJson ++ "}"
+              ++ ",\"unreduced\":null,\"docs\":" ++ docsJson ++ "}"
 
 definitionJson : {auto c : Ref Ctxt Defs} ->
                  {auto m : Ref MD Metadata} ->

@@ -97,7 +97,7 @@ let tokens = await session.highlight('Main.idr')    // [{ range, kind: 'type' | 
 ```
 
 - `RichText` 是 Idris 排版后的文本加语义区间：`{ text, spans: [{ start, end, kind, name? }] }`，`start`/`end` 是 `text` 的字符串下标，`kind` 为 `type`、`constructor`、`function`、`bound`、`keyword`、`hole`、`pragma`，可以据此着色或做成可点击的名字。
-- 悬停局部变量时 `local` 为 `true`；全局名字附带文档注释（去掉了缩进）。
+- 悬停局部变量时 `local` 为 `true`，类型取自该位置的上下文：同名局部变量遮蔽全局定义，依赖模式匹配后显示收窄并归约后的类型（如 `pick True x` 中 `x : Nat`），归约前的形式（`if True then Nat else String`）放在 `unreduced`。全局名字附带文档注释（去掉了缩进）。
 - 随包标准库没有源码，跳转到库定义时 `location.file` 为 `null`。声明范围包含文档注释。
 - 语义高亮来自 Idris 自身的检查结果，能区分类型、构造器、函数和绑定变量。
 - 加载后查询本身只需几毫秒。

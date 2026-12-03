@@ -157,6 +157,55 @@ assert.ok(高亮.some((项): boolean => 项.kind === 'type' && 项.name === 'Dat
 assert.ok(高亮.every((项): boolean => 项.kind !== 'bound' || 项.name === null))
 会话结果.push('语义高亮')
 
+// 局部变量的类型由上下文决定，并随依赖模式匹配收窄。
+let 收窄源码 = `module Narrow
+import Data.Vect
+
+x : String
+x = "global"
+
+pick : (b : Bool) -> (if b then Nat else String) -> String
+pick True x = show (x + 1)
+pick False x = x ++ "!"
+
+byProof : (n : Nat) -> n = 3 -> Vect n Nat -> Nat
+byProof _ Refl v = sum v
+
+data Tag = I | S
+
+Payload : Tag -> Type
+Payload I = Int
+Payload S = String
+
+describe : (t : Tag) -> Payload t -> String
+describe I p = show (p + 1)
+describe S p = p
+
+zipV : Vect n a -> Vect n b -> Vect n (a, b)
+zipV [] [] = []
+zipV (y :: ys) (z :: zs) = (y, z) :: zipV ys zs
+`
+await 会话.setFiles({ 'Narrow.idr': 收窄源码 })
+let 收窄行 = 收窄源码.split('\n')
+async function 局部类型(
+  行: number,
+  词: string,
+  第几个: number,
+): Promise<[string | undefined, string | null | undefined]> {
+  let 列 = -1
+  for (let 次 = 0; 次 < 第几个; 次++) 列 = (收窄行[行 - 1] ?? '').indexOf(词, 列 + 1)
+  let 结果 = await 会话.typeAt('Narrow.idr', { line: 行, column: 列 + 1 })
+  return [结果?.type.text, 结果?.unreduced === undefined ? undefined : (结果.unreduced?.text ?? null)]
+}
+assert.deepEqual(await 局部类型(5, 'x', 1), ['x : String', null])
+assert.deepEqual(await 局部类型(8, 'x', 2), ['x : Nat', 'x : if True then Nat else String'])
+assert.deepEqual(await 局部类型(9, 'x', 2), ['x : String', 'x : if False then Nat else String'])
+assert.deepEqual((await 局部类型(12, 'v', 2))[0], 'v : Vect 3 Nat')
+assert.deepEqual(await 局部类型(21, 'p', 2), ['p : Int', 'p : Payload I'])
+assert.deepEqual(await 局部类型(22, 'p', 2), ['p : String', 'p : Payload S'])
+assert.deepEqual((await 局部类型(26, 'ys', 2))[0], 'ys : Vect len a')
+会话结果.push('局部类型随上下文与依赖模式匹配收窄')
+
 // 修改后查询会自动重新加载。
 await 会话.setFiles({ 'Query.idr': 'module Query\n\nvalue : Nat\nvalue = 1\n' })
 assert.equal((await 会话.typeAt('Query.idr', { line: 4, column: 1 }))?.name, 'Query.value')

@@ -24,8 +24,13 @@ export type HoverInfo = {
   /** The occurrence under the position. */
   range: SourceRange
   local: boolean
-  /** The type signature, e.g. `map : (a -> b) -> List a -> List b`. */
+  /**
+   * The type signature, e.g. `map : (a -> b) -> List a -> List b`. For local variables the type is
+   * reduced, so types refined by dependent pattern matching show their refined form.
+   */
   type: RichText
+  /** For local variables whose type reduces, the type before reduction (e.g. `if b then Nat else String`). */
+  unreduced: RichText | null
   /** The documentation comment, without indentation; null when there is none. */
   docs: RichText | null
 }
@@ -94,7 +99,14 @@ export function 转换位置参数(位置: SourcePosition): [number, number] {
   return [位置.line - 1, 位置.column - 1]
 }
 
-type 原始悬停 = { name: string; range: 原始范围; local: boolean; type: RichText; docs: RichText | null }
+type 原始悬停 = {
+  name: string
+  range: 原始范围
+  local: boolean
+  type: RichText
+  unreduced: RichText | null
+  docs: RichText | null
+}
 
 export function 转换悬停(原始: 原始悬停 | null): HoverInfo | null {
   if (原始 === null) return null
@@ -103,6 +115,7 @@ export function 转换悬停(原始: 原始悬停 | null): HoverInfo | null {
     range: 转换范围(原始.range),
     local: 原始.local,
     type: 原始.type,
+    unreduced: 原始.unreduced,
     docs: 原始.docs === null ? null : 去除缩进(原始.docs),
   }
 }
