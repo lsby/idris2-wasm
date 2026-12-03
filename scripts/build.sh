@@ -11,10 +11,11 @@ if [[ "$AXIOM_BUILD_ROOT" == *' '* || "$AXIOM_BUILD_ROOT" == /mnt/* ]]; then
 fi
 mkdir -p "$AXIOM_BUILD_ROOT"
 export AXIOM_BUILD_ROOT=$(cd -- "$AXIOM_BUILD_ROOT" && pwd -P)
-if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
-  printf 'This source build requires x86-64 Linux or WSL.\n' >&2
+if [[ $(uname -s) != Linux ]]; then
+  printf 'This source build requires Linux (x86-64 or arm64) or WSL.\n' >&2
   exit 1
 fi
+source "$script_dir/host-machine.sh"
 root=$AXIOM_BUILD_ROOT
 trap 'printf "Build failed. Logs are in %s\n" "$root" >&2' ERR
 

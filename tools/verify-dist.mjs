@@ -6,6 +6,7 @@ for (let name of ['chez.cjs', 'chez.wasm', 'chez.data', 'build-info.json']) {
   if (bytes.length === 0) throw new Error(`Empty distribution file: ${name}`)
 }
 for (let name of ['prelude-0.8.0', 'base-0.8.0']) await access(new URL('lib/' + name, root))
+await access(new URL('support/js/support.js', root))
 let licenses = await readdir(new URL('licenses/', root))
 if (licenses.length === 0) throw new Error('Missing upstream licenses')
 let info = JSON.parse(await readFile(new URL('build-info.json', root), 'utf8'))

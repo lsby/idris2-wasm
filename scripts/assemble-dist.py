@@ -27,6 +27,13 @@ for package in ['prelude', 'base']:
         target = dist / 'lib' / f'{package}-0.8.0' / file.relative_to(source)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(file, target)
+# Runtime files read by Idris's JavaScript code generator (emit option).
+js_support = sorted((root / 'idris' / 'support' / 'js').glob('*.js'))
+if not any(file.name == 'support.js' for file in js_support):
+    raise SystemExit('Idris JavaScript support files not found')
+(dist / 'support' / 'js').mkdir(parents=True)
+for file in js_support:
+    shutil.copy2(file, dist / 'support' / 'js' / file.name)
 lemmas = list((root / 'native-lemma' / 'build' / 'ttc').rglob('NativeLemma.ttc'))
 if len(lemmas) != 1:
     raise SystemExit(f'Expected one NativeLemma.ttc, found {len(lemmas)}')

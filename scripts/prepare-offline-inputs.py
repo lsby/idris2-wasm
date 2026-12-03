@@ -69,7 +69,7 @@ for repo in [chez, sources / 'Idris2', *(chez / module['path'] for module in sub
     if state:
         raise SystemExit(f'Source checkout is not clean: {repo}\n{state}')
 # Only tracked upstream source/bootstrap files are present in these checkouts.
-for forbidden in ['native-ta6le', 'em-tpb32l', 'pb', 'xc-ta6le', 'xc-tpb32l']:
+for forbidden in ['native-ta6le', 'native-tarm64le', 'em-tpb32l', 'pb', 'xc-ta6le', 'xc-tarm64le', 'xc-tpb32l']:
     if (chez / forbidden).exists():
         raise SystemExit(f'Unexpected built Chez directory: {forbidden}')
 

@@ -4,6 +4,7 @@ import { check } from '../lib/index.js'
 import { 验证案例列表, 预编译案例 } from './cases.js'
 import { 验证缓冲区 } from './buffer.js'
 import { 接口边界结果 } from './boundaries.js'
+import { 功能结果 } from './features.js'
 
 let 检查记录: {
   名称: string
@@ -37,6 +38,12 @@ try {
     检查记录.push(记录)
     assert.equal(结果.accepted, 案例.接受, `${案例.名称}: ${结果.stdout}\n${结果.stderr}`)
     assert.equal(结果.exitCode, 案例.接受 === true ? 0 : 1, 案例.名称)
+    assert.equal(结果.diagnostics.length === 0, 案例.接受, `${案例.名称}: 诊断数量与结果不符`)
+    for (let 诊断 of 结果.diagnostics) {
+      assert.equal(诊断.phase, 'check', 案例.名称)
+      assert.ok(诊断.message.length > 0, 案例.名称)
+      if (诊断.location !== null && 诊断.location.file !== null) assert.equal(诊断.location.file, 文件名, 案例.名称)
+    }
     if (案例.接受 === false && 案例.名称 !== 'SyntaxBad') {
       assert.match(
         结果.stdout,
@@ -53,6 +60,6 @@ try {
 } finally {
   await writeFile(
     'results/node.json',
-    JSON.stringify({ Node: process.version, 接口边界结果, 检查记录, 缓冲区结果, 运行错误 }, null, 2),
+    JSON.stringify({ Node: process.version, 接口边界结果, 功能结果, 检查记录, 缓冲区结果, 运行错误 }, null, 2),
   )
 }

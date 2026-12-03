@@ -35,11 +35,42 @@ console.log(result.stdout)
 
 每次调用在独立的 Node Worker 中创建检查器，结果包含 `accepted`、`exitCode`、`stdout`、`stderr`。初始化异常、运行时故障和超时会使 Promise 拒绝。默认限时 30 秒，可通过 `timeoutMs` 调整；路径必须是安全的相对路径。额外预编译库可以通过 `libraries` 提供，键为相对于虚拟 `/lib` 的 TTC 路径，值为 `Uint8Array`；TTC 必须与随包的 Idris 版本及 Chez 语义一致。
 
+### 结构化诊断
+
+结果中的 `diagnostics` 是错误数组，检查通过时为空：
+
+```js
+let result = await check({ entry: 'Example.idr', files: { 'Example.idr': '...' } })
+for (let d of result.diagnostics) {
+  // d.phase: 'check' | 'codegen'；d.severity: 'error'
+  // d.location: { file, line, column, endLine, endColumn } 或 null，行列从 1 开始、结束位置不含
+  // d.message: Idris 错误说明，不含源码摘录
+  console.log(d.location?.file, d.location?.line, d.message)
+}
+```
+
+`file` 是 `files` 中的虚拟路径，依赖模块中的错误会指向对应文件。`stdout` 仍保留 Idris 的可读输出（含源码摘录和警告）；警告暂不提供结构化形式。
+
+### 生成 JavaScript
+
+设置 `emit` 后，检查通过时会把入口模块的 `main` 编译为 JavaScript，放在 `result.javascript`：
+
+```js
+let result = await check({
+  entry: 'Main.idr',
+  files: { 'Main.idr': 'module Main\nmain : IO ()\nmain = putStrLn "hi"\n' },
+  emit: 'javascript', // 或 'node'
+})
+// result.javascript 是可直接运行的完整程序
+```
+
+`javascript` 使用 Idris 官方 JavaScript 后端（浏览器 FFI），`node` 使用 Node 后端（Node FFI，开头带 shebang）。入口模块缺少 `main` 或代码生成出错时，`accepted` 为 `false`，诊断的 `phase` 为 `codegen`。库本身只生成代码，不执行；运行方式见 [examples/emit-javascript.js](./examples/emit-javascript.js)。
+
 `accepted` 遵循 Idris 原有检查行为，包含洞和 `believe_me` 的代码可以通过。需要全函数检查时，在 Idris 源码中使用 `%default total`。
 
 ## 浏览器
 
-发行包保留 `dist/chez.cjs`、`dist/chez.wasm`、`dist/chez.data` 及 `dist/lib/`，可部署为静态资源。浏览器调用方式见 [tests/browser.ts](https://github.com/lsby/idris2-wasm/blob/main/tests/browser.ts)：加载工厂 `createChezChecker`，把标准库和源码写入其文件系统，再调用检查器入口。公开的 `check` 函数使用 Node Worker，浏览器集成使用底层工厂。
+发行包保留 `dist/chez.cjs`、`dist/chez.wasm`、`dist/chez.data`、`dist/lib/` 及 `dist/support/js/`（代码生成用），可部署为静态资源。浏览器调用方式见 [tests/browser.ts](https://github.com/lsby/idris2-wasm/blob/main/tests/browser.ts)：加载工厂 `createChezChecker`，把标准库和源码写入其文件系统，再调用检查器入口。公开的 `check` 函数使用 Node Worker，浏览器集成使用底层工厂。
 
 Chez 运行时使用线程和 `SharedArrayBuffer`，页面需要安全上下文以及以下响应头：
 
@@ -52,7 +83,7 @@ Cross-Origin-Embedder-Policy: require-corp
 
 ## 从源码构建
 
-构建要求 x86-64 Linux 或 WSL、Node.js 22+、Git、Python 3、GCC、GNU Make、`curl`、`patch`、GMP 和 zlib 开发包。在 Ubuntu 上：
+构建要求 x86-64 或 arm64（aarch64）Linux，或 WSL、Node.js 22+、Git、Python 3、GCC、GNU Make、`curl`、`patch`、GMP 和 zlib 开发包。在 Ubuntu 上：
 
 ```sh
 sudo apt-get update
@@ -67,7 +98,7 @@ npm run test:browser
 npm pack
 ```
 
-构建脚本从固定提交获取源码，编译带线程的原生 Chez，再 bootstrap Idris 并生成检查器 Scheme 源码，随后交叉编译为 `tpb32l` 启动文件，最终链接到 Wasm。构建目录放在 Linux 文件系统中。Windows 用户可在 PowerShell 中运行 Node 接口，源码构建则通过 WSL 执行。首次源码构建需要较长时间；运行已有发行包无需执行这些构建步骤。
+构建脚本按 `uname -m` 选择原生 Chez 宿主：x86-64 用 `ta6le`，arm64 用 `tarm64le`。宿主只用于自举 Idris 和交叉编译，生成的 Wasm 产物与宿主架构无关。构建脚本从固定提交获取源码，编译带线程的原生 Chez，再 bootstrap Idris 并生成检查器 Scheme 源码，随后交叉编译为 `tpb32l` 启动文件，最终链接到 Wasm。构建目录放在 Linux 文件系统中。Windows 用户可在 PowerShell 中运行 Node 接口，源码构建则通过 WSL 执行。首次源码构建需要较长时间；运行已有发行包无需执行这些构建步骤。
 
 详细命令与环境变量见 [scripts/README.md](https://github.com/lsby/idris2-wasm/blob/main/scripts/README.md)。`dist/` 包含运行资源、Prelude/Base TTC、许可证和来源清单；`dist/native/`、`dist/buffer/` 供测试使用，不装入发行包。
 
@@ -96,4 +127,4 @@ git push origin main
 
 适配层和构建脚本使用 MIT 许可证；上游组件的许可证见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) 及发行包的 `dist/licenses/`。
 
-独立的冻结备份与断网恢复流程见 [offline/README.md](https://github.com/lsby/idris2-wasm/blob/main/offline/README.md)。正常构建继续使用官方来源。
+独立的冻结备份与断网恢复流程见 [offline/README.md](https://github.com/lsby/idris2-wasm/blob/main/offline/README.md)，该流程仍只支持 x86-64。正常构建继续使用官方来源。

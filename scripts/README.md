@@ -1,6 +1,6 @@
 # 源码构建
 
-构建需要 x86-64 Linux 或 WSL、Bash、Git、Python 3、GNU Make、GCC、`patch`、GMP 和 zlib 开发文件。Ubuntu 可安装 `build-essential git python3 curl patch libgmp-dev zlib1g-dev`。项目目录可位于 Windows，构建目录需要位于 Linux 文件系统，路径避免空格。
+构建需要 x86-64 或 arm64（aarch64）Linux，或 WSL、Bash、Git、Python 3、GNU Make、GCC、`patch`、GMP 和 zlib 开发文件。Ubuntu 可安装 `build-essential git python3 curl patch libgmp-dev zlib1g-dev`。项目目录可位于 Windows，构建目录需要位于 Linux 文件系统，路径避免空格。建议至少 6 GiB 可用内存：Idris 自举在编译器进程仍驻留时调用 Chez 编译整个程序，内存不足会被系统终止（日志中为 `Chez exited with return code 137`）。
 
 在仓库根目录执行：
 
@@ -12,15 +12,15 @@ bash scripts/build.sh
 
 本地已有同版本 Git 仓库时，可设置 `AXIOM_SOURCE_CACHE`，其下需要 `ChezScheme/`（含子模块）和 `Idris2/`。脚本从这些 Git 对象建立干净工作副本，并核对固定提交；CI 默认从上游下载。这个选项也适用于 WSL 无法直连 GitHub 的环境。Emsdk 仓库同样固定为 `15915cad554b707837024dc2758b6a1c5b94b036`，使用自备 `EMSDK` 时也会校验此提交及 `emcc` 版本。
 
-构建会先生成 Chez 的原生线程宿主 `ta6le`，再由这个宿主生成 `tpb32l` 交叉编译器与启动文件。`build-idris.sh` 使用原生宿主自举 Idris、安装官方编译器 API，编译 [Checker.idr](../checker/Checker.idr)，并生成检查器与缓冲区测试的 Chez 字节码。生成的 Scheme 主体保持原样，包装层负责命令行参数和静态 C 支持函数注册。
+构建会先生成 Chez 的原生线程宿主（[host-machine.sh](./host-machine.sh) 按架构选择：x86-64 为 `ta6le`，arm64 为 `tarm64le`），再由这个宿主生成 `tpb32l` 交叉编译器与启动文件。`build-idris.sh` 使用原生宿主自举 Idris、安装官方编译器 API，编译 [Checker.idr](../checker/Checker.idr)，并生成检查器与缓冲区测试的 Chez 字节码。生成的 Scheme 主体保持原样，包装层负责命令行参数和静态 C 支持函数注册。
 
-`build-threaded.sh` 在源码副本中应用 [0x38 FFI 补丁](./pb-ffi-0x38.patch)，以 Emscripten 线程模式构建 Idris C 支持库、zlib 和 Chez。`link-threaded.sh` 将运行时与启动文件链接成 `chez.cjs`、`chez.wasm`、`chez.data`，然后 `assemble-dist.py` 收集标准库、原生引理、许可证和 SHA-256 来源记录。
+`build-threaded.sh` 在源码副本中应用 [0x38 FFI 补丁](./pb-ffi-0x38.patch)，以 Emscripten 线程模式构建 Idris C 支持库、zlib 和 Chez。`link-threaded.sh` 将运行时与启动文件链接成 `chez.cjs`、`chez.wasm`、`chez.data`，然后 `assemble-dist.py` 收集标准库、JavaScript 代码生成支持文件、原生引理、许可证和 SHA-256 来源记录。
 
 输出目录默认为 `dist/`，可以设置 `AXIOM_DIST_DIR` 指向新目录。组装时要求输出目录尚不存在，以免将旧资源和新资源混合。输出中的 `lib/` 包含 Prelude 与 Base 的 TTC，`native/NativeLemma.ttc` 和 `buffer/` 供测试使用。构建日志保存在 `AXIOM_BUILD_ROOT`。
 
 ## 独立缓冲区测试
 
-完整构建已生成 `dist/buffer/`。如果需要重新生成，先设置与主构建相同的 `AXIOM_BUILD_ROOT` 和 `EMSDK`，在仓库根目录执行：
+完整构建已生成 `dist/buffer/`。如果需要重新生成，先设置与主构建相同的 `AXIOM_BUILD_ROOT` 和 `EMSDK`，在仓库根目录执行（arm64 上把命令中的 `ta6le` 换成 `tarm64le`）：
 
 ```bash
 scripts_dir="$PWD/scripts"

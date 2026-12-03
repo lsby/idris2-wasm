@@ -5,7 +5,8 @@ root=$(cd -- "${AXIOM_BUILD_ROOT:?Set AXIOM_BUILD_ROOT}" && pwd -P)
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 project_dir=$(cd -- "${AXIOM_PROJECT_ROOT:-$script_dir/..}" && pwd -P)
 jobs=${AXIOM_JOBS:-4}
-export SCHEME="$root/chez/native-ta6le/bin/ta6le/scheme"
+source "$script_dir/host-machine.sh"
+export SCHEME="$root/chez/native-$host_machine/bin/$host_machine/scheme"
 export CHEZ="$SCHEME"
 prefix="$root/idris-install"
 trap 'printf "Idris build failed; see %s/idris-*.log\n" "$root" >&2' ERR
