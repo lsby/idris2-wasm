@@ -210,6 +210,12 @@ assert.deepEqual((await 局部类型(26, 'ys', 2))[0], 'ys : Vect len a')
 await 会话.setFiles({ 'Query.idr': 'module Query\n\nvalue : Nat\nvalue = 1\n' })
 assert.equal((await 会话.typeAt('Query.idr', { line: 4, column: 1 }))?.name, 'Query.value')
 assert.deepEqual(await 会话.holes('Query.idr'), [])
+// 定义出错的声明不算洞。
+await 会话.setFiles({ 'Query.idr': 'module Query\n\nvalue : Nat\nvalue = "x"\n\nother : Nat\nother = ?h\n' })
+assert.deepEqual(
+  (await 会话.holes('Query.idr')).map((洞): string => 洞.name),
+  ['Query.h'],
+)
 await assert.rejects(会话.typeAt('Query.idr', { line: 0, column: 1 }), /line 1, column 1/)
 会话结果.push('改动后查询自动重新加载')
 

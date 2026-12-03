@@ -76,6 +76,10 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Test browser checker
         run: npm run test:browser
+      - name: Test Monaco demo (browser language server)
+        run: |
+          npm ci --prefix examples/monaco --no-audit --no-fund
+          node examples/monaco/test.mjs
       - name: Pack tested package
         run: |
           mkdir release

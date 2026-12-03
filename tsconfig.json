@@ -5,6 +5,7 @@
     "moduleResolution": "NodeNext",
     "strict": true,
     "moduleDetection": "legacy",
+    "skipLibCheck": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
     "declaration": true,

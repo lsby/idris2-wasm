@@ -133,7 +133,17 @@ export class IdrisSession {
 
   /** Holes (`?name`) in the module, with their goal types and the variables in scope. */
   async holes(file: string): Promise<HoleInfo[]> {
-    return 转换洞((await this.#查询(file, '(:holes)')) as Parameters<typeof 转换洞>[0])
+    let 全部 = 转换洞((await this.#查询(file, '(:holes)')) as Parameters<typeof 转换洞>[0])
+    // 定义检查失败时，Idris 会把该声明当作洞继续（错误恢复），它不对应源码里的 ?名字，去掉。
+    return 全部.filter((洞): boolean => {
+      let 位置 = 洞.location
+      if (位置 === null || 位置.file === null) return true
+      let 行 = (this.#文件.get(位置.file) ?? '').split('\n')[位置.line - 1] ?? ''
+      return [...行]
+        .slice(位置.column - 1)
+        .join('')
+        .startsWith('?')
+    })
   }
 
   /** Semantic highlighting for the module, from Idris's own elaboration. */

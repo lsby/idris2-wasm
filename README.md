@@ -131,6 +131,51 @@ let { diagnostics } = await session.load('Main.idr')
 
 页面必须跨源隔离（响应头 `Cross-Origin-Opener-Policy: same-origin` 与 `Cross-Origin-Embedder-Policy: require-corp`），并且以 JavaScript MIME 类型提供 `.cjs` 文件。工作线程启动时按 `dist/build-info.json` 下载标准库。
 
+## 语言服务器（LSP）
+
+包里带一个标准的 LSP 语言服务器，编辑器可以直接接入，得到和装插件类似的体验：打开或修改文件后自动检查并标出错误，悬停显示类型和文档，跳转到定义，以及来自 Idris 的语义高亮。洞（`?name`）以提示级诊断显示目标类型和上下文。
+
+### Node（任何支持 LSP 的编辑器）
+
+```sh
+npx idris2-wasm-lsp --stdio
+```
+
+在编辑器中把它配置为 `.idr` 文件的语言服务器即可，例如 Neovim：
+
+```lua
+vim.lsp.start({ name = 'idris2-wasm', cmd = { 'npx', 'idris2-wasm-lsp', '--stdio' }, root_dir = vim.fn.getcwd() })
+```
+
+服务器启动时读入工作区（`rootUri`）下所有 `.idr` 文件，模块路径相对于工作区根目录。打开的文档以编辑器内容为准，修改支持增量同步。每次修改后（默认停顿 300 毫秒）先检查改动的文件，再检查其余打开的文件，因为它们可能导入了改动的文件。
+
+### 浏览器
+
+入口为 `@lsby/idris2-wasm/lsp/browser`。服务器运行在当前线程，Idris 运行在它自己的 Web Worker 里，两者通过 `MessagePort` 说 LSP：
+
+```js
+import { startBrowserLanguageServer } from '@lsby/idris2-wasm/lsp/browser'
+
+let channel = new MessageChannel()
+startBrowserLanguageServer(channel.port1, { rootUri: 'file:///project/', files: { 'Main.idr': source } })
+// 把 channel.port2 交给任意 LSP 客户端
+```
+
+浏览器里没有磁盘可读，项目文件通过 `files` 传入。需要的页面条件与上文的常驻会话相同（跨源隔离）。
+
+### Monaco 演示
+
+[examples/monaco](./examples/monaco) 是一个完整的浏览器编辑器：Monaco 内置的 LSP 客户端直接连接上面的浏览器服务器，没有额外的适配代码。
+
+```sh
+npm run build:ts
+cd examples/monaco
+npm install
+npm run dev
+```
+
+演示里可以把鼠标放到依赖模式匹配收窄的变量上看类型，按 F12 跨文件跳转，看洞的目标类型，或者改出类型错误。
+
 ## 从源码构建
 
 构建要求 x86-64 或 arm64（aarch64）Linux，或 WSL、Node.js 22+、Git、Python 3、GCC、GNU Make、`curl`、`patch`、GMP 和 zlib 开发包。在 Ubuntu 上：
@@ -154,9 +199,9 @@ npm pack
 
 ## 测试
 
-测试包含向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口还检查路径、限时和并发隔离。常驻会话测试覆盖多模块增量加载、依赖错误定位、文件删除、重启恢复、请求排队与超时，以及悬停、跳转定义、洞和语义高亮查询。浏览器测试通过本地服务执行相同的语言案例，并通过 browser 入口验证常驻会话（含超过通道容量的分块传输），阻止外部请求。
+测试包含向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口还检查路径、限时和并发隔离。常驻会话测试覆盖多模块增量加载、依赖错误定位、文件删除、重启恢复、请求排队与超时，以及悬停、跳转定义、洞和语义高亮查询。LSP 测试以子进程运行 `idris2-wasm-lsp --stdio`，用官方 JSON-RPC 客户端验证诊断、增量同步、悬停、跳转和语义高亮，包括非 ASCII 行的 UTF-16 位置换算。浏览器测试通过本地服务执行相同的语言案例，并通过 browser 入口验证常驻会话（含超过通道容量的分块传输），阻止外部请求。Monaco 演示的端到端测试（`node examples/monaco/test.mjs`）在 Chromium 中经 Monaco 内置 LSP 客户端验证诊断、悬停、跨文件跳转和语义高亮。
 
-检查器入口位于 [checker/Checker.idr](https://github.com/lsby/idris2-wasm/blob/main/checker/Checker.idr)，调用官方 `Idris.ModTree.buildDeps`。构建细节和 Chez 的 FFI 修补代码见 [构建说明](https://github.com/lsby/idris2-wasm/blob/main/scripts/README.md)。
+检查器入口位于 [checker/Checker.idr](https://github.com/lsby/idris2-wasm/blob/main/checker/Checker.idr)。一次性检查调用官方 `Idris.ModTree.buildDeps`；常驻模式用同一模块的公开函数（`getBuildMods`、`buildMods`、`ProcessIdr.process`）组合加载流程，省去 `buildDeps` 成功后把入口 TTC 连同全部导入重新读回的步骤，检查结果相同。Idris 本身的源码未作任何修改。构建细节和 Chez 的 FFI 修补代码见 [构建说明](https://github.com/lsby/idris2-wasm/blob/main/scripts/README.md)。
 
 ## CI 与版本发布
 

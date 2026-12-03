@@ -20,7 +20,14 @@
       "types": "./lib/browser.d.ts",
       "import": "./lib/browser.js"
     },
+    "./lsp/browser": {
+      "types": "./lib/lsp/browser.d.ts",
+      "import": "./lib/lsp/browser.js"
+    },
     "./dist/*": "./dist/*"
+  },
+  "bin": {
+    "idris2-wasm-lsp": "lib/lsp/node.js"
   },
   "files": [
     "lib",
@@ -49,6 +56,12 @@
     "@playwright/test": "1.63.0",
     "@types/node": "25.0.6",
     "tsx": "4.21.0",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vscode-jsonrpc": "10.0.2",
+    "vscode-languageserver-protocol": "3.18.7"
+  },
+  "dependencies": {
+    "vscode-languageserver": "11.0.2",
+    "vscode-languageserver-textdocument": "1.0.16"
   }
 }

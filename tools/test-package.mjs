@@ -44,6 +44,30 @@ assert.deepEqual((await session.load('Consumer.idr')).diagnostics, []);
 await session.setFiles({ 'Consumer.idr': 'module Consumer\\nvalue : (2 + 2 = 5)\\nvalue = Refl\\n' });
 assert.equal((await session.load('Consumer.idr')).diagnostics.length, 1);
 console.log('Installed package runs a resident session');
+// 语言服务器命令：发送 initialize，确认返回能力后关闭。
+import { spawn } from 'node:child_process';
+let lsp = spawn(process.execPath, [new URL('./node_modules/@lsby/idris2-wasm/lib/lsp/node.js', import.meta.url).pathname, '--stdio']);
+let send = (message) => {
+  let body = JSON.stringify({ jsonrpc: '2.0', ...message });
+  lsp.stdin.write('Content-Length: ' + Buffer.byteLength(body) + '\\r\\n\\r\\n' + body);
+};
+let response = await new Promise((resolve, reject) => {
+  let buffer = '';
+  lsp.stdout.on('data', (chunk) => {
+    buffer += chunk;
+    let header = /Content-Length: (\\d+)\\r\\n\\r\\n/.exec(buffer);
+    if (header === null) return;
+    let body = buffer.slice(header.index + header[0].length);
+    if (Buffer.byteLength(body) >= Number(header[1])) resolve(JSON.parse(body));
+  });
+  lsp.once('error', reject);
+  send({ id: 1, method: 'initialize', params: { processId: null, rootUri: null, capabilities: {} } });
+});
+assert.equal(response.result.capabilities.hoverProvider, true);
+send({ id: 2, method: 'shutdown' });
+send({ method: 'exit' });
+assert.equal(await new Promise((resolve) => lsp.once('exit', resolve)), 0);
+console.log('Installed package starts the language server');
 `,
   )
   execFileSync(process.execPath, [path.join(directory, 'check.mjs')], {

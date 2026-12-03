@@ -1,0 +1,350 @@
+// 语言服务器核心：把 LSP 请求翻译成常驻会话的调用。不依赖运行环境，Node 与浏览器入口共用。
+//
+// 位置换算：LSP 的行列从 0 开始、列按 UTF-16 计；会话接口的行列从 1 开始、列按码点计。
+import {
+  type Connection,
+  type Diagnostic as LspDiagnostic,
+  DiagnosticSeverity,
+  type Hover,
+  type InitializeParams,
+  type InitializeResult,
+  type Location,
+  type Range,
+  SemanticTokensBuilder,
+  TextDocumentSyncKind,
+} from 'vscode-languageserver'
+import { TextDocument } from 'vscode-languageserver-textdocument'
+import type { DiagnosticLocation } from '../shared.js'
+import type { RichText, SemanticTokenKind, SourceRange } from '../query-types.js'
+import type { IdrisSession } from '../session.js'
+
+export type LanguageServerOptions = {
+  session: IdrisSession
+  /**
+   * Reads every `.idr` file under the workspace root, keyed by path relative to the root.
+   * Without it only documents opened by the client are known to Idris.
+   */
+  readWorkspace?: (rootUri: string) => Promise<Record<string, string>>
+  /** Workspace files known up front (e.g. in the browser), keyed by path relative to the root. */
+  files?: Readonly<Record<string, string>>
+  /** Used when the client's `initialize` carries no root (some clients send `rootUri: null`). */
+  rootUri?: string
+  /** Delay between the last edit and re-checking. Defaults to 300 ms. */
+  debounceMs?: number
+}
+
+/** 语义高亮的图例；顺序即编号。 */
+export const tokenTypes = ['type', 'function', 'enumMember', 'parameter', 'keyword', 'comment', 'namespace']
+const 种类编号: Record<SemanticTokenKind, number> = {
+  type: 0,
+  function: 1,
+  postulate: 1,
+  constructor: 2,
+  bound: 3,
+  keyword: 4,
+  comment: 5,
+  namespace: 6,
+  module: 6,
+}
+
+/** 码点列（0 起始）→ UTF-16 列。 */
+function 转UTF16(行: string, 码点列: number): number {
+  let 偏移 = 0
+  let 计数 = 0
+  for (let 字符 of 行) {
+    if (计数 >= 码点列) break
+    偏移 += 字符.length
+    计数 += 1
+  }
+  return 偏移 + Math.max(0, 码点列 - 计数)
+}
+
+/** UTF-16 列 → 码点列（0 起始）。 */
+function 转码点(行: string, utf16列: number): number {
+  let 偏移 = 0
+  let 计数 = 0
+  for (let 字符 of 行) {
+    if (偏移 >= utf16列) break
+    偏移 += 字符.length
+    计数 += 1
+  }
+  return 计数 + Math.max(0, utf16列 - 偏移)
+}
+
+function 富文本转Markdown(文本: RichText): string {
+  return '```idris\n' + 文本.text + '\n```'
+}
+
+export function startLanguageServer(connection: Connection, options: LanguageServerOptions): void {
+  let 会话 = options.session
+  let 延迟 = options.debounceMs ?? 300
+  let 根: string | null = null
+  // 所有已知文件的当前内容（工作区文件叠加客户端打开的文档）。
+  let 内容 = new Map<string, string>()
+  let 已打开 = new Map<string, TextDocument>()
+  // 每个入口最近一次检查得到的诊断（按文件），同一文件的结果合并后发布。
+  let 诊断表 = new Map<string, Map<string, LspDiagnostic[]>>()
+  let 支持刷新语义 = false
+  let 改动序号 = 0
+  let 待检查 = new Set<string>()
+  let 计时器: ReturnType<typeof setTimeout> | undefined
+  let 检查中: Promise<void> = Promise.resolve()
+
+  let 记录错误 = (错误: unknown): void => {
+    connection.console.error(错误 instanceof Error ? (错误.stack ?? 错误.message) : String(错误))
+  }
+
+  function 路径(uri: string): string | null {
+    if (根 === null || uri.endsWith('.idr') === false) return null
+    // 有的客户端（如 Monaco 内置的 LSP 客户端）会把 URI 转成小写，前缀按不区分大小写比较。
+    if (uri.slice(0, 根.length).toLowerCase() !== 根.toLowerCase()) return null
+    let 相对 = decodeURIComponent(uri.slice(根.length))
+    if (相对.split('/').some((段): boolean => 段 === '' || 段 === '.' || 段 === '..')) return null
+    if (内容.has(相对) === true) return 相对
+    // Idris 的模块路径区分大小写：大小写不同时对应到唯一的已知文件。
+    let 匹配 = [...内容.keys()].filter((已知): boolean => 已知.toLowerCase() === 相对.toLowerCase())
+    return 匹配.length === 1 ? (匹配[0] ?? 相对) : 相对
+  }
+
+  function 地址(相对路径: string): string {
+    return (根 ?? '') + 相对路径.split('/').map(encodeURIComponent).join('/')
+  }
+
+  function 行文本(相对路径: string, 行: number): string {
+    return (内容.get(相对路径) ?? '').split('\n')[行] ?? ''
+  }
+
+  function 转范围(相对路径: string, 范围: SourceRange): Range {
+    let 起行 = 范围.line - 1
+    let 止行 = 范围.endLine - 1
+    return {
+      start: { line: 起行, character: 转UTF16(行文本(相对路径, 起行), 范围.column - 1) },
+      end: { line: 止行, character: 转UTF16(行文本(相对路径, 止行), 范围.endColumn - 1) },
+    }
+  }
+
+  function 会话位置(相对路径: string, 位置: { line: number; character: number }): { line: number; column: number } {
+    return { line: 位置.line + 1, column: 转码点(行文本(相对路径, 位置.line), 位置.character) + 1 }
+  }
+
+  // 检查 -----------------------------------------------------------------
+
+  // 先检查刚改动的文件，再检查其余打开的文档（它们可能导入了改动的文件）。
+  // 一轮中途出现新改动时放弃剩余部分，由新的一轮接手。
+  function 安排检查(相对路径: string): void {
+    待检查.delete(相对路径)
+    待检查.add(相对路径)
+    clearTimeout(计时器)
+    计时器 = setTimeout((): void => {
+      let 目标 = [...待检查].reverse()
+      待检查.clear()
+      for (let 文件 of 已打开.keys()) if (目标.includes(文件) === false) 目标.push(文件)
+      检查中 = 检查中.then((): Promise<void> => 依次检查(目标, 改动序号)).catch(记录错误)
+    }, 延迟)
+  }
+
+  async function 依次检查(目标: string[], 序号: number): Promise<void> {
+    for (let 入口 of 目标) {
+      if (序号 !== 改动序号) return
+      await 检查(入口, 序号)
+    }
+    if (序号 === 改动序号 && 支持刷新语义 === true) await connection.languages.semanticTokens.refresh()
+  }
+
+  async function 检查(入口: string, 序号: number): Promise<void> {
+    let 结果 = await 会话.load(入口)
+    let 洞列表 = await 会话.holes(入口)
+    // 检查期间又有改动时，结果已经过时，等下一轮再发布。
+    if (序号 !== 改动序号) return
+    let 按文件 = new Map<string, LspDiagnostic[]>([[入口, []]])
+    let 加入 = (位置: DiagnosticLocation | null, 诊断: Omit<LspDiagnostic, 'range'>): void => {
+      let 文件 = 位置?.file ?? 入口
+      if (内容.has(文件) === false) return
+      let 范围: Range =
+        位置 === null ? { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } } : 转范围(文件, 位置)
+      let 列表 = 按文件.get(文件) ?? []
+      列表.push({ ...诊断, range: 范围 })
+      按文件.set(文件, 列表)
+    }
+    for (let 诊断 of 结果.diagnostics)
+      加入(诊断.location, { severity: DiagnosticSeverity.Error, source: 'idris2', message: 诊断.message })
+    for (let 洞 of 洞列表) {
+      let 上下文 = 洞.context.map(
+        (项): string => `${项.implicit ? '{' : ''}${项.name} : ${项.type.text}${项.implicit ? '}' : ''}`,
+      )
+      加入(洞.location, {
+        severity: DiagnosticSeverity.Information,
+        source: 'idris2',
+        code: 'hole',
+        message: [...上下文, '-'.repeat(20), `${洞.name.split('.').pop() ?? 洞.name} : ${洞.type.text}`].join('\n'),
+      })
+    }
+    let 涉及 = new Set([...按文件.keys(), ...(诊断表.get(入口)?.keys() ?? [])])
+    诊断表.set(入口, 按文件)
+    for (let 文件 of 涉及) {
+      // 合并各入口对同一文件的诊断，去掉重复（依赖的错误会被每个导入它的入口各报一次）。
+      let 已有 = new Set<string>()
+      let 合并: LspDiagnostic[] = []
+      for (let 表 of 诊断表.values())
+        for (let 诊断 of 表.get(文件) ?? []) {
+          let 键 = JSON.stringify([诊断.range, 诊断.message, 诊断.severity])
+          if (已有.has(键) === false) {
+            已有.add(键)
+            合并.push(诊断)
+          }
+        }
+      await connection.sendDiagnostics({ uri: 地址(文件), diagnostics: 合并 })
+    }
+  }
+
+  // 生命周期与文档同步 ----------------------------------------------------
+
+  if (options.files !== undefined) {
+    for (let [相对路径, 文本] of Object.entries(options.files)) 内容.set(相对路径, 文本)
+    void 会话.setFiles(options.files).catch(记录错误)
+  }
+
+  connection.onInitialize((参数: InitializeParams): InitializeResult => {
+    根 = 参数.workspaceFolders?.[0]?.uri ?? 参数.rootUri ?? options.rootUri ?? null
+    支持刷新语义 = 参数.capabilities.workspace?.semanticTokens?.refreshSupport === true
+    if (根 !== null && 根.endsWith('/') === false) 根 += '/'
+    return {
+      capabilities: {
+        textDocumentSync: TextDocumentSyncKind.Incremental,
+        hoverProvider: true,
+        definitionProvider: true,
+        semanticTokensProvider: { legend: { tokenTypes, tokenModifiers: [] }, full: true },
+      },
+      serverInfo: { name: 'idris2-wasm' },
+    }
+  })
+
+  connection.onInitialized((): void => {
+    if (根 === null || options.readWorkspace === undefined) return
+    void options
+      .readWorkspace(根)
+      .then(async (文件): Promise<void> => {
+        let 新文件: Record<string, string> = {}
+        for (let [相对路径, 文本] of Object.entries(文件)) {
+          // 客户端已打开的文档以客户端内容为准。
+          if (已打开.has(相对路径) === true) continue
+          内容.set(相对路径, 文本)
+          新文件[相对路径] = 文本
+        }
+        await 会话.setFiles(新文件)
+      })
+      .catch(记录错误)
+  })
+
+  let 更新 = (相对路径: string, 文本: string): void => {
+    改动序号 += 1
+    内容.set(相对路径, 文本)
+    void 会话.setFiles({ [相对路径]: 文本 }).catch(记录错误)
+    安排检查(相对路径)
+  }
+
+  connection.onDidOpenTextDocument((参数): void => {
+    let 相对路径 = 路径(参数.textDocument.uri)
+    if (相对路径 === null) return
+    let { uri, languageId, version, text } = 参数.textDocument
+    已打开.set(相对路径, TextDocument.create(uri, languageId, version, text))
+    更新(相对路径, text)
+  })
+  connection.onDidChangeTextDocument((参数): void => {
+    let 相对路径 = 路径(参数.textDocument.uri)
+    if (相对路径 === null) return
+    let 文档 = 已打开.get(相对路径) ?? TextDocument.create(参数.textDocument.uri, 'idris', 0, 内容.get(相对路径) ?? '')
+    // 支持增量和全文两种修改。
+    文档 = TextDocument.update(文档, 参数.contentChanges, 参数.textDocument.version)
+    已打开.set(相对路径, 文档)
+    更新(相对路径, 文档.getText())
+  })
+  connection.onDidCloseTextDocument((参数): void => {
+    let 相对路径 = 路径(参数.textDocument.uri)
+    if (相对路径 !== null) 已打开.delete(相对路径)
+  })
+
+  // 查询 -------------------------------------------------------------------
+
+  connection.onHover(async (参数): Promise<Hover | null> => {
+    let 相对路径 = 路径(参数.textDocument.uri)
+    if (相对路径 === null) return null
+    try {
+      let 信息 = await 会话.typeAt(相对路径, 会话位置(相对路径, 参数.position))
+      if (信息 === null) return null
+      let 部分 = [富文本转Markdown(信息.type)]
+      if (信息.unreduced !== null) 部分.push('Before reduction:\n' + 富文本转Markdown(信息.unreduced))
+      if (信息.docs !== null) 部分.push(信息.docs.text)
+      return { contents: { kind: 'markdown', value: 部分.join('\n\n---\n\n') }, range: 转范围(相对路径, 信息.range) }
+    } catch (错误) {
+      记录错误(错误)
+      return null
+    }
+  })
+
+  connection.onDefinition(async (参数): Promise<Location[]> => {
+    let 相对路径 = 路径(参数.textDocument.uri)
+    if (相对路径 === null) return []
+    try {
+      let 目标 = await 会话.definition(相对路径, 会话位置(相对路径, 参数.position))
+      return 目标.flatMap((项): Location[] => {
+        let 位置 = 项.location
+        if (位置 === null || 位置.file === null || 内容.has(位置.file) === false) return []
+        return [{ uri: 地址(位置.file), range: 定位名字(位置.file, 位置, 项.name) }]
+      })
+    } catch (错误) {
+      记录错误(错误)
+      return []
+    }
+  })
+
+  // Idris 记录的声明范围从文档注释开始；跳转时落到声明里名字所在的位置。
+  function 定位名字(文件: string, 位置: DiagnosticLocation, 全名: string): Range {
+    // 运算符名字本身可能带点，如 Prelude.(.)，取括号部分。
+    let 短名 = 全名.endsWith(')') ? 全名.slice(全名.lastIndexOf('(')) : 全名.slice(全名.lastIndexOf('.') + 1)
+    for (let 行 = 位置.line - 1; 行 < 位置.endLine; 行++) {
+      let 文本 = 行文本(文件, 行)
+      let 去空白 = 文本.trimStart()
+      if (去空白.startsWith('|||') || 去空白.startsWith('--') || 去空白.startsWith('%')) continue
+      let 列 = 文本.indexOf(短名)
+      if (列 === -1) continue
+      return { start: { line: 行, character: 列 }, end: { line: 行, character: 列 + 短名.length } }
+    }
+    return 转范围(文件, 位置)
+  }
+
+  connection.languages.semanticTokens.on(async (参数) => {
+    let 相对路径 = 路径(参数.textDocument.uri)
+    let 构建 = new SemanticTokensBuilder()
+    if (相对路径 === null) return 构建.build()
+    try {
+      let 区间 = await 会话.highlight(相对路径)
+      // LSP 的语义标记不能跨行、不能重叠，并且要按位置排序。
+      let 单行: { 行: number; 起: number; 止: number; 种类: number }[] = []
+      for (let 项 of 区间) {
+        let 种类 = 种类编号[项.kind]
+        for (let 行 = 项.range.line - 1; 行 <= 项.range.endLine - 1; 行++) {
+          let 文本 = 行文本(相对路径, 行)
+          let 起 = 行 === 项.range.line - 1 ? 转UTF16(文本, 项.range.column - 1) : 0
+          let 止 = 行 === 项.range.endLine - 1 ? 转UTF16(文本, 项.range.endColumn - 1) : 文本.length
+          if (止 > 起) 单行.push({ 行, 起, 止, 种类 })
+        }
+      }
+      单行.sort((甲, 乙): number => 甲.行 - 乙.行 || 甲.起 - 乙.起)
+      let 上一个 = { 行: -1, 止: 0 }
+      for (let 项 of 单行) {
+        if (项.行 === 上一个.行 && 项.起 < 上一个.止) continue
+        构建.push(项.行, 项.起, 项.止 - 项.起, 项.种类, 0)
+        上一个 = 项
+      }
+    } catch (错误) {
+      记录错误(错误)
+    }
+    return 构建.build()
+  })
+
+  connection.onShutdown(async (): Promise<void> => {
+    clearTimeout(计时器)
+    await 检查中
+  })
+}

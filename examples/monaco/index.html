@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>idris2-wasm · Monaco</title>
+    <style>
+      html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; background: #1e1e1e; color: #ccc; }
+      body { display: flex; flex-direction: column; }
+      #tabs { display: flex; background: #252526; }
+      #tabs button { background: none; border: 0; color: #999; padding: 8px 14px; cursor: pointer; font: inherit; }
+      #tabs button.active { color: #fff; background: #1e1e1e; }
+      #editor { flex: 1; min-height: 0; }
+      #status { padding: 4px 10px; font-size: 12px; background: #007acc; color: #fff; }
+    </style>
+  </head>
+  <body>
+    <div id="tabs"></div>
+    <div id="editor"></div>
+    <div id="status">启动 Idris…</div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
