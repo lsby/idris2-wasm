@@ -4,6 +4,17 @@ import { IdrisSession, type SessionOptions } from './session.js'
 
 export type { IdrisSession } from './session.js'
 export type { LoadResult, SessionOptions } from './session.js'
+export type {
+  DefinitionTarget,
+  HoleInfo,
+  HoverInfo,
+  RichSpanKind,
+  RichText,
+  SemanticToken,
+  SemanticTokenKind,
+  SourcePosition,
+  SourceRange,
+} from './query-types.js'
 export type { Diagnostic, DiagnosticLocation } from './shared.js'
 
 export type BrowserSessionOptions = SessionOptions & {

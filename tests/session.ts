@@ -79,6 +79,91 @@ assert.equal(甲.diagnostics.length, 0)
 assert.equal(乙.diagnostics[0]?.location?.file, 'B.idr')
 会话结果.push('并发请求排队执行')
 
+// 查询：悬停、跳转定义、洞、语义高亮。
+let 查询源码 = `module Query
+import Data.Vect
+
+||| 把两个向量拼起来 😀
+||| 第二行
+public export
+joinV : Vect n a -> Vect m a -> Vect (n + m) a
+joinV xs ys = xs ++ ys
+
+double : Nat -> Nat
+double k = k + k
+
+名字 : String
+名字 = "😀" ++ "x"
+
+todo : Vect 3 String -> Nat
+todo v = ?rest
+`
+await 会话.setFiles({ 'Query.idr': 查询源码 })
+let 声明处 = await 计时('首次查询（含加载）', (): ReturnType<typeof 会话.typeAt> =>
+  会话.typeAt('Query.idr', { line: 7, column: 1 }),
+)
+assert.ok(声明处 !== null)
+assert.equal(声明处.name, 'Query.joinV')
+assert.equal(声明处.local, false)
+assert.equal(声明处.type.text, 'joinV : Vect n a -> Vect m a -> Vect (n + m) a')
+assert.deepEqual(声明处.range, { line: 7, column: 1, endLine: 7, endColumn: 6 })
+assert.equal(声明处.docs?.text, '把两个向量拼起来 😀\n第二行')
+let 首个区间 = 声明处.type.spans.find((区间): boolean => 区间.kind === 'type')
+assert.equal(首个区间?.name, 'Data.Vect.Vect')
+assert.equal(声明处.type.text.slice(首个区间?.start, 首个区间?.end), 'Vect')
+会话结果.push('悬停给出类型、文档和语义区间')
+
+let 运算符 = await 计时('再次查询', (): ReturnType<typeof 会话.typeAt> =>
+  会话.typeAt('Query.idr', { line: 8, column: 18 }),
+)
+assert.equal(运算符?.name, 'Data.Vect.(++)')
+assert.match(运算符?.docs?.text ?? '', /Append two vectors/)
+let 局部 = await 会话.typeAt('Query.idr', { line: 11, column: 12 })
+assert.equal(局部?.local, true)
+assert.equal(局部?.type.text, 'k : Nat')
+assert.equal(await 会话.typeAt('Query.idr', { line: 9, column: 1 }), null)
+// 码点列：中文名字后面的运算符。
+assert.equal((await 会话.typeAt('Query.idr', { line: 14, column: 10 }))?.name, 'Prelude.Types.String.(++)')
+// 左侧绑定处：隐式参数要显示成解出后的名字，而不是 ?_。
+assert.equal((await 会话.typeAt('Query.idr', { line: 8, column: 7 }))?.type.text, 'xs : Vect n a')
+会话结果.push('悬停区分局部、全局与空白位置')
+
+let 定义 = await 会话.definition('Query.idr', { line: 11, column: 1 })
+assert.deepEqual(
+  定义.map((项): string | null | undefined => 项.location?.file),
+  ['Query.idr'],
+)
+assert.equal(定义[0]?.location?.line, 10)
+let 库定义 = await 会话.definition('Query.idr', { line: 8, column: 18 })
+assert.equal(库定义[0]?.name, 'Data.Vect.(++)')
+assert.equal(库定义[0]?.location?.file, null)
+会话结果.push('跳转到定义（库定义无源文件）')
+
+let 洞 = await 会话.holes('Query.idr')
+assert.equal(洞.length, 1)
+assert.equal(洞[0]?.name, 'Query.rest')
+assert.equal(洞[0]?.type.text, 'Nat')
+assert.deepEqual(洞[0]?.location, { file: 'Query.idr', line: 17, column: 10, endLine: 17, endColumn: 15 })
+assert.deepEqual(
+  洞[0]?.context.map((项): [string, string, string] => [项.name, 项.type.text, 项.multiplicity]),
+  [['v', 'Vect 3 String', 'many']],
+)
+会话结果.push('洞的目标类型与上下文')
+
+let 高亮 = await 会话.highlight('Query.idr')
+assert.ok(高亮.some((项): boolean => 项.kind === 'comment' && 项.range.line === 4))
+assert.ok(高亮.some((项): boolean => 项.kind === 'function' && 项.name === '名字' && 项.range.endColumn === 3))
+assert.ok(高亮.some((项): boolean => 项.kind === 'type' && 项.name === 'Data.Vect.Vect'))
+assert.ok(高亮.every((项): boolean => 项.kind !== 'bound' || 项.name === null))
+会话结果.push('语义高亮')
+
+// 修改后查询会自动重新加载。
+await 会话.setFiles({ 'Query.idr': 'module Query\n\nvalue : Nat\nvalue = 1\n' })
+assert.equal((await 会话.typeAt('Query.idr', { line: 4, column: 1 }))?.name, 'Query.value')
+assert.deepEqual(await 会话.holes('Query.idr'), [])
+await assert.rejects(会话.typeAt('Query.idr', { line: 0, column: 1 }), /line 1, column 1/)
+会话结果.push('改动后查询自动重新加载')
+
 // 超时会丢弃实例，下一个请求重新启动。
 let 限时会话 = 创建Node会话({ timeoutMs: 1 })
 await 限时会话.start()

@@ -86,6 +86,24 @@ let { diagnostics, output } = await session.load('Main.idr')
 
 示例见 [examples/session.js](./examples/session.js)。
 
+会话还提供编辑器需要的查询。位置的行列从 1 开始，列按 Unicode 码点计（与诊断一致）；查询前如果文件不是当前加载的模块或已改动，会先自动加载：
+
+```js
+let hover = await session.typeAt('Main.idr', { line: 7, column: 18 })
+// { name: 'Data.Vect.(++)', range, local: false, type: RichText, docs: RichText | null }
+let targets = await session.definition('Main.idr', { line: 7, column: 18 }) // [{ name, location }]
+let holes = await session.holes('Main.idr')         // [{ name, location, type, context: [{ name, type, multiplicity, implicit }] }]
+let tokens = await session.highlight('Main.idr')    // [{ range, kind: 'type' | 'function' | 'bound' | ..., name }]
+```
+
+- `RichText` 是 Idris 排版后的文本加语义区间：`{ text, spans: [{ start, end, kind, name? }] }`，`start`/`end` 是 `text` 的字符串下标，`kind` 为 `type`、`constructor`、`function`、`bound`、`keyword`、`hole`、`pragma`，可以据此着色或做成可点击的名字。
+- 悬停局部变量时 `local` 为 `true`；全局名字附带文档注释（去掉了缩进）。
+- 随包标准库没有源码，跳转到库定义时 `location.file` 为 `null`。声明范围包含文档注释。
+- 语义高亮来自 Idris 自身的检查结果，能区分类型、构造器、函数和绑定变量。
+- 加载后查询本身只需几毫秒。
+
+示例见 [examples/session-queries.js](./examples/session-queries.js)。
+
 `accepted` 遵循 Idris 原有检查行为，包含洞和 `believe_me` 的代码可以通过。需要全函数检查时，在 Idris 源码中使用 `%default total`。
 
 ## 浏览器
@@ -136,7 +154,7 @@ npm pack
 
 ## 测试
 
-测试包含向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口还检查路径、限时和并发隔离。常驻会话测试覆盖多模块增量加载、依赖错误定位、文件删除、重启恢复、请求排队与超时。浏览器测试通过本地服务执行相同的语言案例，并通过 browser 入口验证常驻会话（含超过通道容量的分块传输），阻止外部请求。
+测试包含向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口还检查路径、限时和并发隔离。常驻会话测试覆盖多模块增量加载、依赖错误定位、文件删除、重启恢复、请求排队与超时，以及悬停、跳转定义、洞和语义高亮查询。浏览器测试通过本地服务执行相同的语言案例，并通过 browser 入口验证常驻会话（含超过通道容量的分块传输），阻止外部请求。
 
 检查器入口位于 [checker/Checker.idr](https://github.com/lsby/idris2-wasm/blob/main/checker/Checker.idr)，调用官方 `Idris.ModTree.buildDeps`。构建细节和 Chez 的 FFI 修补代码见 [构建说明](https://github.com/lsby/idris2-wasm/blob/main/scripts/README.md)。
 

@@ -1,5 +1,17 @@
 // 常驻会话的宿主端（Node 与浏览器通用）。具体的工作线程由各环境的入口提供。
 import { 创建发送器, 创建通道, type 通道消息 } from './channel.js'
+import {
+  type DefinitionTarget,
+  type HoleInfo,
+  type HoverInfo,
+  type SemanticToken,
+  type SourcePosition,
+  转换位置参数,
+  转换高亮,
+  转换定义,
+  转换洞,
+  转换悬停,
+} from './query-types.js'
 import { type Diagnostic, type 原始诊断, 校验路径, 转换诊断 } from './shared.js'
 import type { 工作线程消息 } from './session-runtime.js'
 
@@ -55,6 +67,9 @@ export class IdrisSession {
   #队尾: Promise<unknown> = Promise.resolve()
   #编号 = 0
   #已关闭 = false
+  /** 当前实例里加载的入口，以及加载后文件是否改动过。查询前据此决定是否自动重新加载。 */
+  #已加载: string | null = null
+  #已过期 = false
 
   constructor(启动: 启动工作线程, 选项: SessionOptions = {}) {
     this.#启动 = 启动
@@ -79,6 +94,7 @@ export class IdrisSession {
     }
     await this.#排队(async (): Promise<void> => {
       for (let [路径, 内容] of Object.entries(写入)) this.#文件.set(路径, 内容)
+      this.#已过期 = true
       if (this.#实例 !== null) await this.#实例.发送({ kind: 'files', write: 写入, remove: [] })
     })
   }
@@ -87,6 +103,7 @@ export class IdrisSession {
     for (let 路径 of paths) 校验路径(路径)
     await this.#排队(async (): Promise<void> => {
       for (let 路径 of paths) this.#文件.delete(路径)
+      this.#已过期 = true
       if (this.#实例 !== null) await this.#实例.发送({ kind: 'files', write: {}, remove: [...paths] })
     })
   }
@@ -94,12 +111,34 @@ export class IdrisSession {
   /** Type check a module and everything it imports. Unchanged imports are reused from the previous load. */
   async load(entry: string): Promise<LoadResult> {
     校验路径(entry)
-    return await this.#排队(async (): Promise<LoadResult> => {
-      if (this.#文件.has(entry) === false) throw new Error(`Unknown source file: ${entry}`)
-      let 回答 = await this.#请求(`(:load ${转义(entry)})`)
-      let 结果 = 回答.result as { diagnostics: 原始诊断[] }
-      return { diagnostics: 结果.diagnostics.map(转换诊断), output: 回答.output }
-    })
+    return await this.#排队((): Promise<LoadResult> => this.#加载(entry))
+  }
+
+  /**
+   * The name under a position and its type (and documentation for globals); null when there is
+   * no name there. Queries load `file` first if it is not the loaded module or files changed since.
+   */
+  async typeAt(file: string, position: SourcePosition): Promise<HoverInfo | null> {
+    let [行, 列] = 转换位置参数(position)
+    return 转换悬停((await this.#查询(file, `(:type-at ${转义(file)} ${行} ${列})`)) as Parameters<typeof 转换悬停>[0])
+  }
+
+  /** Where the name under a position is defined. Several targets when the name is ambiguous. */
+  async definition(file: string, position: SourcePosition): Promise<DefinitionTarget[]> {
+    let [行, 列] = 转换位置参数(position)
+    return 转换定义(
+      (await this.#查询(file, `(:definition ${转义(file)} ${行} ${列})`)) as Parameters<typeof 转换定义>[0],
+    )
+  }
+
+  /** Holes (`?name`) in the module, with their goal types and the variables in scope. */
+  async holes(file: string): Promise<HoleInfo[]> {
+    return 转换洞((await this.#查询(file, '(:holes)')) as Parameters<typeof 转换洞>[0])
+  }
+
+  /** Semantic highlighting for the module, from Idris's own elaboration. */
+  async highlight(file: string): Promise<SemanticToken[]> {
+    return 转换高亮((await this.#查询(file, `(:highlight ${转义(file)})`)) as Parameters<typeof 转换高亮>[0])
   }
 
   /** Stop the instance. Later requests start a new one with the same files. */
@@ -113,6 +152,25 @@ export class IdrisSession {
     this.#已关闭 = true
     await this.#排队(async (): Promise<void> => {
       await this.#丢弃实例(new Error('The session was disposed'))
+    })
+  }
+
+  async #加载(入口: string): Promise<LoadResult> {
+    if (this.#文件.has(入口) === false) throw new Error(`Unknown source file: ${入口}`)
+    // 先标记，加载中途失败时下次查询会重新加载。
+    this.#已加载 = null
+    let 回答 = await this.#请求(`(:load ${转义(入口)})`)
+    this.#已加载 = 入口
+    this.#已过期 = false
+    let 结果 = 回答.result as { diagnostics: 原始诊断[] }
+    return { diagnostics: 结果.diagnostics.map(转换诊断), output: 回答.output }
+  }
+
+  async #查询(文件: string, 命令: string): Promise<unknown> {
+    校验路径(文件)
+    return await this.#排队(async (): Promise<unknown> => {
+      if (this.#已加载 !== 文件 || this.#已过期 === true) await this.#加载(文件)
+      return (await this.#请求(命令)).result
     })
   }
 
@@ -148,7 +206,7 @@ export class IdrisSession {
         实例.等待中.get(编号)?.失败(错误 instanceof Error ? 错误 : new Error(String(错误)))
       })
     }).finally((): void => 实例.设置活跃(false))
-    if (回答.ok === false) throw new Error(回答.error ?? 'Idris request failed')
+    if (回答.ok === false) throw new Error((回答.error ?? 'Idris request failed').trimEnd())
     return 回答
   }
 
@@ -157,6 +215,7 @@ export class IdrisSession {
       await this.#实例.就绪
       return this.#实例
     }
+    this.#已加载 = null
     let 通道 = 创建通道()
     let 等待中: 实例['等待中'] = new Map()
     let 就绪回调: (() => void) | undefined

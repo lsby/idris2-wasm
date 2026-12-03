@@ -6,6 +6,17 @@ import { type Diagnostic, type DiagnosticLocation, 校验路径 } from './shared
 export type { Diagnostic, DiagnosticLocation } from './shared.js'
 export type { IdrisSession } from './session.js'
 export type { LoadResult, SessionOptions } from './session.js'
+export type {
+  DefinitionTarget,
+  HoleInfo,
+  HoverInfo,
+  RichSpanKind,
+  RichText,
+  SemanticToken,
+  SemanticTokenKind,
+  SourcePosition,
+  SourceRange,
+} from './query-types.js'
 
 export type CheckOptions = {
   /** Virtual source files relative to the working directory. */

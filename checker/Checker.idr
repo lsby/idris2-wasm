@@ -17,8 +17,13 @@ import Core.Name
 import Core.TT
 import Core.Unify
 import Data.String
+import Algebra.Semiring
 import Idris.Desugar
+import Idris.Doc.Annotations
+import Idris.Doc.Display
+import Idris.Doc.String
 import Idris.Error
+import Idris.IDEMode.Holes
 import Idris.IDEMode.Parser
 import Idris.ModTree
 import Idris.ProcessIdr
@@ -31,6 +36,8 @@ import TTImp.Elab
 import TTImp.Elab.Check
 import TTImp.TTImp
 import Libraries.Text.PrettyPrint.Prettyprinter.Doc
+import Libraries.Data.PosMap
+import Protocol.IDE.Decoration
 import Protocol.SExp
 import System
 import System.File
@@ -210,6 +217,215 @@ serveLoad fname = do
   setSource source
   pure errs
 
+-- 查询 -------------------------------------------------------------------
+-- 位置参数与 Idris 一致：行列从 0 开始，列按字符（码点）计。
+
+-- 带注解的文档转成 {"text":..,"spans":[{"start","end","kind","name"?}]}，
+-- start/end 是 text 中的 UTF-16 偏移，方便 JavaScript 直接切片。
+utf16Width : Char -> Int
+utf16Width c = if ord c > 65535 then 2 else 1
+
+utf16Length : String -> Int
+utf16Length s = foldl (\acc, c => acc + utf16Width c) 0 (unpack s)
+
+escapeText : String -> String
+escapeText s = fastConcat (map escapeChar (unpack s))
+
+richJson : (ann -> Maybe String) -> Doc ann -> String
+richJson spanOf doc = go (layoutPretty defaultLayoutOptions doc) 0 [] [] []
+  where
+    finish : List String -> List String -> String
+    finish text spans = "{\"text\":\"" ++ fastConcat (reverse text)
+                     ++ "\",\"spans\":[" ++ joinBy "," (reverse spans) ++ "]}"
+
+    go : SimpleDocStream ann -> Int -> List String -> List (Int, Maybe String) -> List String -> String
+    go SEmpty _ text _ spans = finish text spans
+    go (SChar c rest) off text stack spans = go rest (off + utf16Width c) (escapeChar c :: text) stack spans
+    go (SText _ t rest) off text stack spans = go rest (off + utf16Length t) (escapeText t :: text) stack spans
+    go (SLine i rest) off text stack spans
+        = go rest (off + 1 + i) (escapeText ("\n" ++ pack (replicate (integerToNat (cast i)) ' ')) :: text) stack spans
+    go (SAnnPush a rest) off text stack spans = go rest off text ((off, spanOf a) :: stack) spans
+    go (SAnnPop rest) off text ((start, Just body) :: stack) spans
+        = let span = "{\"start\":" ++ show start ++ ",\"end\":" ++ show off ++ "," ++ body ++ "}" in
+          go rest off text stack (if start < off then span :: spans else spans)
+    go (SAnnPop rest) off text (_ :: stack) spans = go rest off text stack spans
+    go (SAnnPop rest) off text [] spans = go rest off text [] spans
+
+nameField : Maybe Name -> String
+nameField Nothing = ""
+nameField (Just n) = ",\"name\":" ++ jsonString (show n)
+
+syntaxSpan : IdrisSyntax -> Maybe String
+syntaxSpan Hole = Just "\"kind\":\"hole\""
+syntaxSpan (TCon n) = Just ("\"kind\":\"type\"" ++ nameField n)
+syntaxSpan (DCon n) = Just ("\"kind\":\"constructor\"" ++ nameField n)
+syntaxSpan (Fun n) = Just ("\"kind\":\"function\"" ++ nameField (Just n))
+syntaxSpan Bound = Just "\"kind\":\"bound\""
+syntaxSpan Keyword = Just "\"kind\":\"keyword\""
+syntaxSpan Pragma = Just "\"kind\":\"pragma\""
+
+docSpan : IdrisDocAnn -> Maybe String
+docSpan (Syntax syn) = syntaxSpan syn
+docSpan _ = Nothing
+
+rangeJson : NonEmptyFC -> String
+rangeJson (_, start, end) = "{\"start\":" ++ jsonPos start ++ ",\"end\":" ++ jsonPos end ++ "}"
+
+-- 位置上范围最小的名字。
+nameAt : {auto m : Ref MD Metadata} -> FilePos -> Core (Maybe (NonEmptyFC, Name))
+nameAt pos = do
+  meta <- get MD
+  pure $ head' $ sortBy (compare `on` size) $ searchPos pos (nameLocMap meta)
+  where
+    size : (NonEmptyFC, Name) -> (Int, Int)
+    size ((_, (sl, sc), (el, ec)), _) = (el - sl, ec - sc)
+
+-- 局部名字去掉编译器加的修饰（与 REPL 的 :type-at 相同）。
+isNamespaced : Name -> Bool
+isNamespaced (NS _ _) = True
+isNamespaced _ = False
+
+localName : Name -> Name
+localName nm@(UN _) = nm
+localName nm@(NS _ (UN _)) = nm
+localName nm = UN (maybe (Basic (nameRoot nm)) id (userNameRoot nm))
+
+-- 左侧模式变量在绑定处记录的类型里，隐式参数常常还是未解的元变量（显示为 ?_）。
+-- 这时改用同一声明内该变量之后的出现处（下一个顶层类型声明之前），那里的类型已经解出。
+laterLocalType : {auto c : Ref Ctxt Defs} ->
+                 {auto s : Ref Syn SyntaxInfo} ->
+                 {auto m : Ref MD Metadata} ->
+                 FilePos -> Name -> Core (Maybe (Doc IdrisSyntax))
+laterLocalType pos n = do
+  meta <- get MD
+  defs <- get Ctxt
+  let boundary = head' (sort (filter (> pos) (map (startOf . fst) (tydecls meta))))
+  let candidates = sortBy (compare `on` (startOf . fst))
+                     (filter (\entry => fst (snd entry) == n && startOf (fst entry) > pos
+                                         && maybe True (startOf (fst entry) <) boundary)
+                             (names meta))
+  firstSolved defs candidates
+  where
+    startOf : NonEmptyFC -> FilePos
+    startOf (_, start, _) = start
+
+    firstSolved : Defs -> List (NonEmptyFC, (Name, Nat, ClosedTerm)) -> Core (Maybe (Doc IdrisSyntax))
+    firstSolved _ [] = pure Nothing
+    firstSolved defs ((_, (_, _, ty)) :: rest) = do
+      doc <- displayTerm defs ty
+      if isInfixOf "?_" (show doc) then firstSolved defs rest else pure (Just doc)
+
+typeAtJson : {auto c : Ref Ctxt Defs} ->
+             {auto s : Ref Syn SyntaxInfo} ->
+             {auto m : Ref MD Metadata} ->
+             {auto o : Ref ROpts REPLOpts} ->
+             FilePos -> Core String
+typeAtJson pos = do
+  Just (nfc, name) <- nameAt pos
+    | Nothing => pure "null"
+  defs <- get Ctxt
+  -- 局部名字优先，因为它会遮蔽同名的全局定义。顶层声明处也会记录一条带命名空间的
+  -- 局部条目，那种情况按全局名字处理，才能带上文档。
+  local <- findTypeAt (\fc, _ => within pos fc)
+  case filter (not . isNamespaced . fst) local of
+    Just (n, _, ty) => do
+      bindingDoc <- displayTerm defs ty
+      tyDoc <- if isInfixOf "?_" (show bindingDoc)
+                  then maybe bindingDoc id <$> laterLocalType pos n
+                  else pure bindingDoc
+      pure $ "{\"name\":" ++ jsonString (show (localName n)) ++ ",\"range\":" ++ rangeJson nfc
+          ++ ",\"local\":true,\"type\":" ++ richJson syntaxSpan (pretty0 (localName n) <++> colon <++> tyDoc)
+          ++ ",\"docs\":null}"
+    Nothing => do
+      globals <- lookupCtxtName name (gamma defs)
+      case globals of
+        [] => pure "null"
+        gs@((full, _, _) :: _) => do
+          tys <- traverse (displayType True defs) gs
+          docs <- catch (Just <$> getDocsForName EmptyFC name justUserDoc) (\_ => pure Nothing)
+          let docsJson = case docs of
+                Nothing => "null"
+                Just d => let text = richJson docSpan d in
+                          if isPrefixOf "{\"text\":\"\"" text then "null" else text
+          pure $ "{\"name\":" ++ jsonString (show full) ++ ",\"range\":" ++ rangeJson nfc
+              ++ ",\"local\":false,\"type\":" ++ richJson syntaxSpan (vsep tys)
+              ++ ",\"docs\":" ++ docsJson ++ "}"
+
+definitionJson : {auto c : Ref Ctxt Defs} ->
+                 {auto m : Ref MD Metadata} ->
+                 FilePos -> Core String
+definitionJson pos = do
+  Just (_, name) <- nameAt pos
+    | Nothing => pure "[]"
+  defs <- get Ctxt
+  globals <- lookupCtxtName name (gamma defs)
+  items <- traverse item globals
+  pure ("[" ++ joinBy "," items ++ "]")
+  where
+    item : (Name, Int, GlobalDef) -> Core String
+    item (n, _, gdef) = do
+      loc <- locationJson (Just (location gdef))
+      pure $ "{\"name\":" ++ jsonString (show n) ++ ",\"location\":" ++ loc ++ "}"
+
+decorationKind : Decoration -> String
+decorationKind Comment = "comment"
+decorationKind Typ = "type"
+decorationKind Function = "function"
+decorationKind Data = "constructor"
+decorationKind Keyword = "keyword"
+decorationKind Bound = "bound"
+decorationKind Namespace = "namespace"
+decorationKind Postulate = "postulate"
+decorationKind Module = "module"
+
+highlightJson : {auto c : Ref Ctxt Defs} ->
+                {auto m : Ref MD Metadata} ->
+                Core String
+highlightJson = do
+  meta <- get MD
+  decorations <- allSemanticHighlighting meta
+  let items = mapMaybe (item (sourceIdent meta)) (toList decorations)
+  pure ("[" ++ joinBy "," items ++ "]")
+  where
+    item : OriginDesc -> ASemanticDecoration -> Maybe String
+    item origin ((o, (sl, sc), (el, ec)), deco, n)
+        = if o /= origin then Nothing else
+          Just $ "[" ++ joinBy "," (map show [sl, sc, el, ec]) ++ "," ++ jsonString (decorationKind deco)
+              ++ "," ++ (if deco == Bound then "null" else maybe "null" (jsonString . show) n) ++ "]"
+
+multiplicityName : RigCount -> String
+multiplicityName = elimSemi "0" "1" (const "many")
+
+holesJson : {auto c : Ref Ctxt Defs} ->
+            {auto s : Ref Syn SyntaxInfo} ->
+            Core String
+holesJson = do
+  defs <- get Ctxt
+  names <- getUserHoles
+  globals <- concat <$> traverse (\n => lookupCtxtName n (gamma defs)) names
+  items <- traverse (item defs) (mapMaybe (\(n, _, gdef) => map (\args => (n, gdef, args)) (isHole gdef)) globals)
+  pure ("[" ++ joinBy "," items ++ "]")
+  where
+    premise : Holes.Premise -> String
+    premise p = "{\"name\":" ++ jsonString (show p.name)
+             ++ ",\"type\":" ++ richJson syntaxSpan (pretty p.type)
+             ++ ",\"multiplicity\":" ++ jsonString (multiplicityName p.multiplicity)
+             ++ ",\"implicit\":" ++ (if p.isImplicit then "true" else "false") ++ "}"
+
+    item : Defs -> (Name, GlobalDef, Nat) -> Core String
+    item defs (n, gdef, args) = do
+      hole <- holeData defs Env.empty n args (type gdef)
+      loc <- locationJson (Just (location gdef))
+      pure $ "{\"name\":" ++ jsonString (show hole.name) ++ ",\"location\":" ++ loc
+          ++ ",\"type\":" ++ richJson syntaxSpan (pretty hole.type)
+          ++ ",\"context\":[" ++ joinBy "," (map premise hole.context) ++ "]}"
+
+requireLoaded : {auto o : Ref ROpts REPLOpts} -> String -> Core ()
+requireLoaded file = do
+  opts <- get ROpts
+  when (opts.mainfile /= Just file) $
+    throw (GenericMsg EmptyFC ("File is not loaded: " ++ file))
+
 runCommand : {auto c : Ref Ctxt Defs} ->
              {auto s : Ref Syn SyntaxInfo} ->
              {auto m : Ref MD Metadata} ->
@@ -225,6 +441,16 @@ runCommand (SExpList [SymbolAtom "load", StringAtom file]) = do
   errs <- serveLoad file
   items <- traverse (diagnosticJson "check") errs
   pure (okWith (diagnosticsResult items))
+runCommand (SExpList [SymbolAtom "type-at", StringAtom file, IntegerAtom line, IntegerAtom col]) = do
+  requireLoaded file
+  okWith <$> typeAtJson (cast line, cast col)
+runCommand (SExpList [SymbolAtom "definition", StringAtom file, IntegerAtom line, IntegerAtom col]) = do
+  requireLoaded file
+  okWith <$> definitionJson (cast line, cast col)
+runCommand (SExpList [SymbolAtom "highlight", StringAtom file]) = do
+  requireLoaded file
+  okWith <$> highlightJson
+runCommand (SExpList [SymbolAtom "holes"]) = okWith <$> holesJson
 runCommand _ = pure (failWith "Unknown command")
 
 serveLoop : {auto c : Ref Ctxt Defs} ->
