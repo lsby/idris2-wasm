@@ -314,8 +314,8 @@ assert.ok(限定补全.some((项): boolean => 项.name === 'Data.Vect.length'))
 assert.ok(限定补全.every((项): boolean => 项.kind !== 'local'))
 await 会话.setFiles({ 'Edit.idr': 编辑源码 })
 let 局部补全 = await 会话.complete('Edit.idr', { line: 15, column: 7 })
-// x 在右侧没有用到，取不到解出后的类型时不显示（而不是显示 ?_）。
-assert.deepEqual(局部补全[0], { label: 'x', name: 'x', kind: 'local', type: null })
+// x 在右侧没有用到：类型取自检查后保存的子句环境。
+assert.deepEqual(局部补全[0], { label: 'x', name: 'x', kind: 'local', type: 'a' })
 会话结果.push('补全：全局名字、命名空间限定与局部变量')
 
 // 修改后查询会自动重新加载。
