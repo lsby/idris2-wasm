@@ -27,7 +27,8 @@ defaults:
     shell: bash
 
 jobs:
-  deploy:
+  # 拼站点和部署分成两个作业（GitHub 推荐的做法）：部署作业在上传作业结束后才读取 artifact。
+  assemble:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
@@ -35,9 +36,6 @@ jobs:
        github.event.workflow_run.head_repository.id == github.event.repository.id)
     runs-on: ubuntu-22.04
     timeout-minutes: 15
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}main/
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -85,9 +83,22 @@ jobs:
           if [[ -n "$MAIN_ZIP" ]]; then args+=(--main "$MAIN_ZIP"); fi
           if [[ -n "$DEV_DIR" ]]; then args+=(--dev "$DEV_DIR"); fi
           bash packages/playground/scripts/assemble-pages.sh "$RUNNER_TEMP/site" "${args[@]}"
+      # 名字带重跑次数：重跑时不会和上一次的 artifact 重名。
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: assemble
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}main/
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
