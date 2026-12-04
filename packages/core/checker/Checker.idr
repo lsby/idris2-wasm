@@ -350,7 +350,8 @@ laterLocalType pos n = do
       if isInfixOf "?_" (show doc) then firstSolved defs rest else pure (Just ty)
 
 -- 仍然没有解出时（变量在右侧没有出现），从声明检查后保存的子句里取：Idris 为每个子句
--- 保存了左侧和模式变量的环境，环境里的类型已经解出。找左侧范围包含该位置的子句。
+-- 保存了左侧和模式变量的环境，环境里的类型已经解出。左侧项记录的范围只是函数名，
+-- 所以取起点不晚于该位置、且离它最近的子句，就是该位置所在的子句。
 clauseLocalType : {auto c : Ref Ctxt Defs} ->
                   {auto s : Ref Syn SyntaxInfo} ->
                   {auto m : Ref MD Metadata} ->
@@ -358,7 +359,11 @@ clauseLocalType : {auto c : Ref Ctxt Defs} ->
 clauseLocalType pos n = do
   meta <- get MD
   defs <- get Ctxt
-  firstJust defs (map (fst . snd) (tydecls meta))
+  clauses <- concat <$> traverse (clausesOf defs) (map (fst . snd) (tydecls meta))
+  let before = filter (\entry => fst entry <= pos) clauses
+  case head' (sortBy (flip compare `on` fst) before) of
+    Nothing => pure Nothing
+    Just (_, lookupType) => lookupType
   where
     inEnv : {vars : _} -> Defs -> Env Term vars -> Core (Maybe (Doc IdrisSyntax))
     inEnv defs [] = pure Nothing
@@ -368,22 +373,18 @@ clauseLocalType pos n = do
                  pure (Just (pretty ty))
          else inEnv defs env
 
-    inClauses : Defs -> List (vs : Scope ** (Env Term vs, Term vs, Term vs)) -> Core (Maybe (Doc IdrisSyntax))
-    inClauses defs [] = pure Nothing
-    inClauses defs ((_ ** (env, lhs, _)) :: rest) =
-      if maybe False (within pos) (isNonEmptyFC (getLoc lhs))
-         then inEnv defs env
-         else inClauses defs rest
+    clause : Defs -> (vs : Scope ** (Env Term vs, Term vs, Term vs)) ->
+             Maybe (FilePos, Core (Maybe (Doc IdrisSyntax)))
+    clause defs (_ ** (env, lhs, _)) =
+      map (\(_, start, _) => (start, inEnv defs env)) (isNonEmptyFC (getLoc lhs))
 
-    firstJust : Defs -> List Name -> Core (Maybe (Doc IdrisSyntax))
-    firstJust defs [] = pure Nothing
-    firstJust defs (fn :: fns) = do
-      found <- case !(lookupCtxtExact fn (gamma defs)) of
-        Just gdef => case definition gdef of
-          PMDef _ _ _ _ pats => inClauses defs pats
-          _ => pure Nothing
-        Nothing => pure Nothing
-      maybe (firstJust defs fns) (pure . Just) found
+    clausesOf : Defs -> Name -> Core (List (FilePos, Core (Maybe (Doc IdrisSyntax))))
+    clausesOf defs fn = do
+      Just gdef <- lookupCtxtExact fn (gamma defs)
+        | Nothing => pure []
+      case definition gdef of
+        PMDef _ _ _ _ pats => pure (mapMaybe (clause defs) pats)
+        _ => pure []
 
 typeAtJson : {auto c : Ref Ctxt Defs} ->
              {auto s : Ref Syn SyntaxInfo} ->
