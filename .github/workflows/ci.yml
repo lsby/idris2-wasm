@@ -2,8 +2,9 @@ name: Build, test and release
 
 # 编译和测试 dev、main 的推送和指向 main 的 PR。
 # dev：另外上传开发版游乐场（artifact playground-dev），由 pages.yml 部署到 /dev/。
-# main：如果 packages/core/package.json 的版本还没有 v<版本> 标签，创建 GitHub Release（附 npm 包、
-# 游乐场 zip 和校验和）；pages.yml 随后把最新 Release 的游乐场部署到 /main/。
+# main：packages/core/package.json 的版本必须比已有的 v* 标签都新（重跑同一提交除外），否则一开始就失败；
+# 检查通过后创建 GitHub Release（附 npm 包、游乐场 zip 和校验和），pages.yml 随后把它的游乐场部署到 /main/。
+# 指向 main 的 PR 也做同样的版本检查，合并前就能发现忘了改版本号。
 on:
   push:
     branches: [main, dev]
@@ -47,6 +48,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BRANCH_REF: ${{ github.ref }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
           node --input-type=module <<'NODE'
           import { appendFileSync, readFileSync } from 'node:fs'
@@ -54,13 +56,47 @@ jobs:
           let version = JSON.parse(readFileSync('packages/core/package.json', 'utf8')).version
           if (typeof version !== 'string' || /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version) === false)
             throw new Error('packages/core/package.json version must be a semantic version')
-          // 版本还没有标签时发布；标签已指向当前提交时（重跑）也继续，发布步骤会保留已有的 Release 并重新部署。
+          let git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
           let tagged = null
           try {
-            tagged = execFileSync('git', ['rev-list', '--max-count=1', `refs/tags/v${version}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+            tagged = git('rev-list', '--max-count=1', `refs/tags/v${version}`)
           } catch {}
-          let head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+          let head = git('rev-parse', 'HEAD')
+          let toMain = process.env.BRANCH_REF === 'refs/heads/main' || process.env.BASE_REF === 'main'
           let onMain = process.env.BRANCH_REF === 'refs/heads/main' && ['push', 'workflow_dispatch'].includes(process.env.EVENT_NAME)
+          // 进入 main 的提交（推送、手动运行、指向 main 的 PR）必须带一个新版本，否则 /main/ 和 Release 会悄悄停在旧版本。
+          // 唯一的例外是重跑：v<版本> 标签已经指向当前提交。
+          if (toMain && tagged !== head) {
+            if (tagged !== null)
+              throw new Error(`Version ${version} is already released (tag v${version}). Bump packages/core/package.json version before merging into main.`)
+            let 比较 = (a, b) => {
+              let 拆 = (v) => {
+                let [主体, 预发布] = v.split('+')[0].split(/-(.*)/s)
+                return { 数字: 主体.split('.').map(Number), 预发布: 预发布 === undefined ? null : 预发布.split('.') }
+              }
+              let x = 拆(a)
+              let y = 拆(b)
+              for (let i = 0; i < 3; i++) if (x.数字[i] !== y.数字[i]) return x.数字[i] - y.数字[i]
+              if (x.预发布 === null || y.预发布 === null) return (x.预发布 === null) - (y.预发布 === null)
+              for (let i = 0; i < Math.max(x.预发布.length, y.预发布.length); i++) {
+                let p = x.预发布[i]
+                let q = y.预发布[i]
+                if (p === undefined || q === undefined) return p === undefined ? -1 : 1
+                if (p === q) continue
+                let pn = /^\d+$/.test(p)
+                let qn = /^\d+$/.test(q)
+                if (pn && qn) return Number(p) - Number(q)
+                if (pn !== qn) return pn ? -1 : 1
+                return p < q ? -1 : 1
+              }
+              return 0
+            }
+            let 语义版本 = /^v((0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/
+            let 已发布 = git('tag', '--list', 'v*').split('\n').map((t) => 语义版本.exec(t)?.[1]).filter((v) => v !== undefined)
+            let 最新 = 已发布.reduce((m, v) => (m === null || 比较(v, m) > 0 ? v : m), null)
+            if (最新 !== null && 比较(version, 最新) <= 0)
+              throw new Error(`Version ${version} is not newer than the latest release ${最新}. Bump packages/core/package.json version before merging into main.`)
+          }
           let publish = onMain && (tagged === null || tagged === head)
           console.log(`version ${version}, tag ${tagged ?? 'missing'}, publish ${publish}`)
           appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ntag=v${version}\nrelease=${publish}\n`)
