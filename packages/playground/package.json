@@ -1,0 +1,20 @@
+{
+  "name": "@lsby/idris2-wasm-playground",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "@lsby/idris2-wasm": "workspace:*",
+    "monaco-editor": "0.58.0",
+    "vscode-languageserver-protocol": "3.18.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "vite": "8.4.1"
+  }
+}

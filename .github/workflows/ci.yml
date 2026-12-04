@@ -31,10 +31,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-          cache: npm
+          cache: pnpm
       - name: Read release version
         id: version
         env:
@@ -46,9 +49,9 @@ jobs:
           node --input-type=module <<'NODE'
           import { appendFileSync, readFileSync } from 'node:fs'
           import { execFileSync } from 'node:child_process'
-          let version = JSON.parse(readFileSync('package.json', 'utf8')).version
+          let version = JSON.parse(readFileSync('packages/core/package.json', 'utf8')).version
           if (typeof version !== 'string' || /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version) === false)
-            throw new Error('package.json version must be a semantic version')
+            throw new Error('packages/core/package.json version must be a semantic version')
           let publish = false
           if (process.env.BRANCH_REF === 'refs/heads/main') {
             if (process.env.EVENT_NAME === 'workflow_dispatch') publish = true
@@ -56,7 +59,14 @@ jobs:
               let before = process.env.BEFORE_SHA
               if (typeof before !== 'string' || /^[0-9a-f]{40}$/.test(before) === false)
                 throw new Error('Push event has no valid previous commit')
-              let previous = /^0+$/.test(before) ? null : JSON.parse(execFileSync('git', ['show', `${before}:package.json`], { encoding: 'utf8' })).version
+              let previous = null
+              if (/^0+$/.test(before) === false) {
+                try {
+                  previous = JSON.parse(execFileSync('git', ['show', `${before}:packages/core/package.json`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).version
+                } catch {
+                  previous = JSON.parse(execFileSync('git', ['show', `${before}:package.json`], { encoding: 'utf8' })).version
+                }
+              }
               publish = previous !== version
             }
           }
@@ -66,27 +76,25 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes build-essential git python3 curl patch libgmp-dev zlib1g-dev
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm run check
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm run check
       - name: Build Idris and Chez Wasm from pinned sources
-        run: npm run build
+        run: pnpm run build
       - name: Test Node checker and C buffer calls
-        run: npm test
+        run: pnpm test
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+        run: pnpm --filter @lsby/idris2-wasm exec playwright install --with-deps chromium
       - name: Test browser checker
-        run: npm run test:browser
-      - name: Test Monaco demo (browser language server)
-        run: |
-          npm ci --prefix examples/monaco --no-audit --no-fund
-          node examples/monaco/test.mjs
+        run: pnpm run test:browser
+      - name: Test playground (browser language server)
+        run: pnpm run test:playground
       - name: Pack tested package
         run: |
-          mkdir release
-          npm pack --pack-destination release
+          mkdir -p release
+          pnpm --filter @lsby/idris2-wasm pack --pack-destination "$(pwd)/release"
           (cd release && sha256sum ./*.tgz > SHA256SUMS)
       - name: Test installed package
-        run: npm run test:package -- release/*.tgz
+        run: npm --prefix packages/core run test:package -- "$(pwd)/release/"*.tgz
       - name: Upload package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

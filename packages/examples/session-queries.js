@@ -1,4 +1,4 @@
-import { getSession } from '../lib/index.js'
+import { getSession } from '@lsby/idris2-wasm'
 
 // 常驻会话的查询：悬停类型、跳转定义、洞、语义高亮。
 // 类型和文档是带语义区间的富文本，这里按区间种类着色后打印到终端。

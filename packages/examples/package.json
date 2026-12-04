@@ -1,0 +1,17 @@
+{
+  "name": "@lsby/idris2-wasm-examples",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "basic-check": "node basic-check.js",
+    "emit-javascript": "node emit-javascript.js",
+    "multi-file": "node multi-file.js",
+    "session": "node session.js",
+    "session-queries": "node session-queries.js",
+    "totality-check": "node totality-check.js",
+    "type-error": "node type-error.js"
+  },
+  "dependencies": {
+    "@lsby/idris2-wasm": "workspace:*"
+  }
+}

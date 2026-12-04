@@ -1,4 +1,4 @@
-import { check } from '../lib/index.js'
+import { check } from '@lsby/idris2-wasm'
 
 async function main() {
   const result = await check({

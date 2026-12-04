@@ -1,4 +1,4 @@
-import { getSession } from '../lib/index.js'
+import { getSession } from '@lsby/idris2-wasm'
 
 // 常驻会话：Idris 实例只启动一次，之后每次改文件、重新加载都复用它。
 async function main() {

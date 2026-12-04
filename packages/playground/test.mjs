@@ -1,13 +1,11 @@
 // Monaco 演示的端到端测试：Vite 开发服务器 + Chromium，经 Monaco 内置 LSP 客户端验证整条链路。
-// 运行：npm ci --prefix examples/monaco && node examples/monaco/test.mjs（需先构建主包）
+// 运行：pnpm --filter @lsby/idris2-wasm-playground test（需先构建主包）
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import { chromium } from '@playwright/test'
 import { createServer } from 'vite'
 
 const 演示目录 = fileURLToPath(new URL('.', import.meta.url))
-// Playwright 来自主包的开发依赖。
-const { chromium } = createRequire(new URL('../../package.json', import.meta.url))('@playwright/test')
 
 const 服务器 = await createServer({
   root: 演示目录,

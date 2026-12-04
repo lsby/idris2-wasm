@@ -1,4 +1,4 @@
-import { check } from '../lib/index.js'
+import { check } from '@lsby/idris2-wasm'
 import { runInNewContext } from 'node:vm'
 
 // 检查通过后把入口模块的 main 编译成 JavaScript，然后直接运行生成的代码。

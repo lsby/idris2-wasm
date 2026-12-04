@@ -1,67 +1,18 @@
 {
-  "name": "@lsby/idris2-wasm",
-  "version": "0.1.0",
-  "description": "Idris 2 official type checker running on threaded Chez Scheme WebAssembly",
+  "name": "idris2-wasm-monorepo",
+  "private": true,
   "type": "module",
-  "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/lsby/idris2-wasm.git"
-  },
   "engines": {
-    "node": ">=22"
+    "node": ">=22",
+    "pnpm": ">=9"
   },
-  "exports": {
-    ".": {
-      "types": "./lib/index.d.ts",
-      "import": "./lib/index.js"
-    },
-    "./browser": {
-      "types": "./lib/browser.d.ts",
-      "import": "./lib/browser.js"
-    },
-    "./lsp/browser": {
-      "types": "./lib/lsp/browser.d.ts",
-      "import": "./lib/lsp/browser.js"
-    },
-    "./dist/*": "./dist/*"
-  },
-  "bin": {
-    "idris2-wasm-lsp": "lib/lsp/node.js"
-  },
-  "files": [
-    "lib",
-    "dist/chez.cjs",
-    "dist/chez.wasm",
-    "dist/chez.data",
-    "dist/lib",
-    "dist/support",
-    "dist/licenses",
-    "dist/build-info.json",
-    "scripts/pb-ffi-0x38.patch",
-    "README.md",
-    "LICENSE",
-    "THIRD_PARTY_NOTICES.md"
-  ],
   "scripts": {
-    "build": "bash scripts/build.sh && npm run build:ts",
-    "build:ts": "tsc -p tsconfig.json",
-    "check": "npm run build:ts && tsc -p tsconfig.tests.json --noEmit",
-    "test": "npm run build:ts && tsx tests/node.ts",
-    "test:browser": "tsx tests/browser.ts && tsx tests/browser-session.ts",
-    "test:package": "node tools/test-package.mjs",
-    "prepack": "npm run build:ts && node tools/verify-dist.mjs"
-  },
-  "devDependencies": {
-    "@playwright/test": "1.63.0",
-    "@types/node": "25.0.6",
-    "tsx": "4.21.0",
-    "typescript": "5.9.3",
-    "vscode-jsonrpc": "10.0.2",
-    "vscode-languageserver-protocol": "3.18.7"
-  },
-  "dependencies": {
-    "vscode-languageserver": "11.0.2",
-    "vscode-languageserver-textdocument": "1.0.16"
+    "build": "pnpm --filter @lsby/idris2-wasm build",
+    "build:ts": "pnpm --filter @lsby/idris2-wasm build:ts",
+    "check": "pnpm --filter @lsby/idris2-wasm check",
+    "test": "pnpm --filter @lsby/idris2-wasm test",
+    "test:browser": "pnpm --filter @lsby/idris2-wasm test:browser",
+    "test:playground": "pnpm --filter @lsby/idris2-wasm-playground test",
+    "dev:playground": "pnpm --filter @lsby/idris2-wasm-playground dev"
   }
 }
