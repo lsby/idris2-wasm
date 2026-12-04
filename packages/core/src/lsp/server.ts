@@ -144,6 +144,8 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
   // 所有已知文件的当前内容（工作区文件叠加客户端打开的文档）。
   let 内容 = new Map<string, string>()
   let 已打开 = new Map<string, TextDocument>()
+  // workspace/didCreateFiles 通知的路径，保留原始大小写（有的客户端之后发来的 URI 是小写的）。
+  let 新建路径 = new Set<string>()
   // 每个入口最近一次检查得到的诊断（按文件），同一文件的结果合并后发布。
   let 诊断表 = new Map<string, Map<string, LspDiagnostic[]>>()
   let 支持刷新语义 = false
@@ -164,8 +166,10 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     let 相对 = decodeURIComponent(uri.slice(根.length))
     if (相对.split('/').some((段): boolean => 段 === '' || 段 === '.' || 段 === '..')) return null
     if (内容.has(相对) === true) return 相对
-    // Idris 的模块路径区分大小写：大小写不同时对应到唯一的已知文件。
-    let 匹配 = [...内容.keys()].filter((已知): boolean => 已知.toLowerCase() === 相对.toLowerCase())
+    // Idris 的模块路径区分大小写：大小写不同时对应到唯一的已知文件（含客户端通知新建的文件）。
+    let 匹配 = [...new Set([...内容.keys(), ...新建路径])].filter(
+      (已知): boolean => 已知.toLowerCase() === 相对.toLowerCase(),
+    )
     return 匹配.length === 1 ? (匹配[0] ?? 相对) : 相对
   }
 
@@ -287,6 +291,12 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
           resolveProvider: true,
         },
         completionProvider: { triggerCharacters: ['.'] },
+        workspace: {
+          fileOperations: {
+            didCreate: { filters: [{ pattern: { glob: '**/*.idr' } }] },
+            didDelete: { filters: [{ pattern: { glob: '**/*.idr' } }] },
+          },
+        },
       },
       serverInfo: { name: 'idris2-wasm' },
     }
@@ -337,11 +347,44 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     if (相对路径 !== null) 已打开.delete(相对路径)
   })
 
+  // 新建的文件：记下路径的大小写，内容随后由 didOpen 送来。
+  connection.workspace.onDidCreateFiles((参数): void => {
+    for (let { uri } of 参数.files) {
+      let 相对路径 = 路径(uri)
+      if (相对路径 !== null) 新建路径.add(相对路径)
+    }
+  })
+
+  // 删除的文件：从工作区和 Idris 的虚拟文件系统里去掉，清空它的诊断，重新检查打开的文档（可能导入了它）。
+  connection.workspace.onDidDeleteFiles((参数): void => {
+    let 删除: string[] = []
+    for (let { uri } of 参数.files) {
+      let 相对路径 = 路径(uri)
+      if (相对路径 === null || 内容.has(相对路径) === false) continue
+      内容.delete(相对路径)
+      新建路径.delete(相对路径)
+      已打开.delete(相对路径)
+      待检查.delete(相对路径)
+      诊断表.delete(相对路径)
+      删除.push(相对路径)
+    }
+    if (删除.length === 0) return
+    改动序号 += 1
+    void 会话.removeFiles(删除).catch(记录错误)
+    for (let 相对路径 of 删除) void connection.sendDiagnostics({ uri: 地址(相对路径), diagnostics: [] })
+    for (let 入口 of 诊断表.keys()) {
+      for (let 相对路径 of 删除) 诊断表.get(入口)?.delete(相对路径)
+    }
+    for (let 相对路径 of 已打开.keys()) 安排检查(相对路径)
+  })
+
   // 查询 -------------------------------------------------------------------
 
   connection.onHover(async (参数): Promise<Hover | null> => {
     let 相对路径 = 路径(参数.textDocument.uri)
     if (相对路径 === null) return null
+    // 注释里没有类型信息，不必等 Idris（启动时它可能还在下载）。
+    if (在注释里(相对路径, 参数.position)) return null
     try {
       let 信息 = await 会话.typeAt(相对路径, 会话位置(相对路径, 参数.position))
       if (信息 === null) return 语法悬停(相对路径, 参数.position)
@@ -354,6 +397,13 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
       return null
     }
   })
+
+  // 行注释（-- 和文档注释 |||）。不处理块注释和字符串里的 --，宁可多查一次。
+  function 在注释里(相对路径: string, 位置: { line: number; character: number }): boolean {
+    let 文本 = 行文本(相对路径, 位置.line)
+    let 注释 = /^\s*(?:\|\|\||--)/.test(文本) ? 文本.search(/\S/) : 文本.search(/(?:^|[\s(])--(?![!#$%&*+./<=>?@\\^|~:])/)
+    return 注释 >= 0 && 位置.character >= 注释
+  }
 
   // Idris 没有类型信息的位置：module/import 后的模块名，以及关键字。
   function 语法悬停(相对路径: string, 位置: { line: number; character: number }): Hover | null {
@@ -369,8 +419,7 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
         }
     }
     // 注释和文档注释里的词不当作关键字。
-    let 注释 = 文本.search(/--|\|\|\|/)
-    if (注释 >= 0 && 位置.character >= 注释) return null
+    if (在注释里(相对路径, 位置)) return null
     for (let 匹配 of 文本.matchAll(/[A-Za-z_][\w']*/g)) {
       let 起 = 匹配.index
       let 止 = 起 + 匹配[0].length

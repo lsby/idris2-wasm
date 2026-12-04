@@ -14,6 +14,8 @@ export type 工作线程消息 =
     }
   | { kind: 'exit'; code: number }
   | { kind: 'fatal'; message: string }
+  /** 浏览器工作线程下载运行时和标准库的进度（字节）。 */
+  | { kind: 'progress'; loaded: number; total: number }
 
 export type 会话文件系统 = {
   mkdirTree: (目录: string) => void

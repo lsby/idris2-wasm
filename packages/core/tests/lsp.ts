@@ -41,11 +41,14 @@ let 等待诊断: ((参数: PublishDiagnosticsParams) => void)[] = []
 连接.onRequest('workspace/semanticTokens/refresh', (): null => null)
 连接.listen()
 
-function 下一次诊断(uri: string): Promise<PublishDiagnosticsParams> {
+function 下一次诊断(
+  uri: string,
+  满足: (参数: PublishDiagnosticsParams) => boolean = (): boolean => true,
+): Promise<PublishDiagnosticsParams> {
   return new Promise((完成, 失败): void => {
     let 计时器 = setTimeout((): void => 失败(new Error(`等待 ${uri} 的诊断超时`)), 60000)
     let 监听 = (参数: PublishDiagnosticsParams): void => {
-      if (参数.uri === uri) {
+      if (参数.uri === uri && 满足(参数)) {
         clearTimeout(计时器)
         完成(参数)
       } else 等待诊断.push(监听)
@@ -260,6 +263,19 @@ try {
   let 依赖错误 = await 依赖诊断
   assert.equal(依赖错误.diagnostics[0]?.range.start.line, 4)
   LSP结果.push('依赖文件的错误发布到该文件')
+
+  // 删除文件：它的诊断被清空，导入它的文件重新检查后报告找不到模块。
+  await rm(path.join(目录, 'Lib', 'Helper.idr'))
+  let 清空诊断 = 下一次诊断(辅助地址, (参数): boolean => 参数.diagnostics.length === 0)
+  let 缺模块 = 下一次诊断(主地址, (参数): boolean =>
+    参数.diagnostics.some((项): boolean => 项.severity === 1 && 项.range.start.line <= 1),
+  )
+  await 连接.sendNotification('workspace/didDeleteFiles', { files: [{ uri: 辅助地址 }] })
+  await 清空诊断
+  assert.ok(
+    (await 缺模块).diagnostics.some((项): boolean => 项.message.includes('Module Lib.Helper not found')),
+  )
+  LSP结果.push('删除文件后清空其诊断并重新检查')
 
   await 连接.sendRequest('shutdown')
   await 连接.sendNotification('exit')

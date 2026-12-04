@@ -22,8 +22,13 @@ import type { 工作线程消息 } from './session-runtime.js'
 export type SessionOptions = {
   /** Limit for one request; the instance is restarted when exceeded. Defaults to 30 seconds. */
   timeoutMs?: number
-  /** Limit for starting the instance and loading the standard library. Defaults to 60 seconds. */
+  /**
+   * Limit for starting the instance and loading the standard library. Defaults to 60 seconds.
+   * In the browser, time spent downloading the runtime does not count while bytes keep arriving.
+   */
   startupTimeoutMs?: number
+  /** Called while the browser worker downloads the runtime and standard library (bytes). */
+  onDownloadProgress?: (progress: { loaded: number; total: number }) => void
 }
 
 export type LoadResult = {
@@ -111,6 +116,7 @@ export class IdrisSession {
   #启动: 启动工作线程
   #限时: number
   #启动限时: number
+  #下载进度: SessionOptions['onDownloadProgress']
   #文件 = new Map<string, string>()
   #实例: 实例 | null = null
   #队尾: Promise<unknown> = Promise.resolve()
@@ -124,6 +130,7 @@ export class IdrisSession {
     this.#启动 = 启动
     this.#限时 = 校验限时(选项.timeoutMs ?? 30000, 'timeoutMs')
     this.#启动限时 = 校验限时(选项.startupTimeoutMs ?? 60000, 'startupTimeoutMs')
+    this.#下载进度 = 选项.onDownloadProgress
   }
 
   /** Start the instance now instead of on the first request. */
@@ -214,7 +221,9 @@ export class IdrisSession {
     return 目标.map((项): DefinitionTarget => {
       let 位置 = 项.location
       let 文本 = 位置?.file === null || 位置 === null ? undefined : this.#文件.get(位置.file)
-      return 位置 === null || 文本 === undefined ? 项 : { ...项, location: { ...位置, ...名字范围(文本, 位置, 项.name) } }
+      return 位置 === null || 文本 === undefined
+        ? 项
+        : { ...项, location: { ...位置, ...名字范围(文本, 位置, 项.name) } }
     })
   }
 
@@ -478,7 +487,10 @@ export class IdrisSession {
       通道,
       (消息): void => {
         if (消息.kind === 'ready') 就绪回调?.()
-        else if (消息.kind === 'response') {
+        else if (消息.kind === 'progress') {
+          计时()
+          this.#下载进度?.({ loaded: 消息.loaded, total: 消息.total })
+        } else if (消息.kind === 'response') {
           let 项 = 消息.id === null ? undefined : 等待中.get(消息.id)
           if (消息.id !== null) 等待中.delete(消息.id)
           项?.完成(消息)
@@ -496,13 +508,22 @@ export class IdrisSession {
     }
     实例.设置活跃(true)
     this.#实例 = 实例
-    let 计时器 = setTimeout((): void => {
-      结束(new Error(`The Idris instance did not start within ${this.#启动限时} ms`))
-      void 句柄.终止()
-    }, this.#启动限时)
+    // 下载期间每收到一次进度就重新计时：网速慢时不因总时长超限而反复重启、重新下载。
+    let 计时器: ReturnType<typeof setTimeout> | undefined
+    let 已启动 = false
+    let 计时 = (): void => {
+      if (已启动) return
+      clearTimeout(计时器)
+      计时器 = setTimeout((): void => {
+        结束(new Error(`The Idris instance did not start within ${this.#启动限时} ms`))
+        void 句柄.终止()
+      }, this.#启动限时)
+    }
+    计时()
     try {
       await 就绪
     } finally {
+      已启动 = true
       clearTimeout(计时器)
       实例.设置活跃(false)
     }
