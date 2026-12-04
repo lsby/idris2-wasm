@@ -7,7 +7,7 @@ name: Deploy playground
 # workflow_run 在默认分支（main）上运行，所以 dev 的更新也满足 github-pages 环境只允许 main 部署的规则。
 on:
   workflow_run:
-    workflows: [Build, test and release]
+    workflows: ['Build, test and release']
     types: [completed]
     branches: [main, dev]
   workflow_dispatch:
