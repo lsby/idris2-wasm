@@ -64,7 +64,7 @@ let result = await check({
 // result.javascript 是可直接运行的完整程序
 ```
 
-`javascript` 使用 Idris 官方 JavaScript 后端（浏览器 FFI），`node` 使用 Node 后端（Node FFI，开头带 shebang）。入口模块缺少 `main` 或代码生成出错时，`accepted` 为 `false`，诊断的 `phase` 为 `codegen`。库本身只生成代码，不执行；运行方式见 [examples/emit-javascript.js](./examples/emit-javascript.js)。
+`javascript` 使用 Idris 官方 JavaScript 后端（浏览器 FFI），`node` 使用 Node 后端（Node FFI，开头带 shebang）。入口模块缺少 `main` 或代码生成出错时，`accepted` 为 `false`，诊断的 `phase` 为 `codegen`。库本身只生成代码，不执行；运行方式见 [packages/examples/emit-javascript.js](https://github.com/lsby/idris2-wasm/blob/main/packages/examples/emit-javascript.js)。
 
 ### 常驻会话
 
@@ -84,7 +84,7 @@ let { diagnostics, output } = await session.load('Main.idr')
 - 会话空闲时不阻止 Node 进程退出。
 - 本机测量（arm64）：只导入 prelude 的模块每次加载约 0.4 秒，导入 `Data.Vect` 约 0.6 秒；同样的检查用 `check` 约 2.7 秒。
 
-示例见 [examples/session.js](./examples/session.js)。
+示例见 [packages/examples/session.js](https://github.com/lsby/idris2-wasm/blob/main/packages/examples/session.js)。
 
 会话还提供编辑器需要的查询。位置的行列从 1 开始，列按 Unicode 码点计（与诊断一致）；查询前如果文件不是当前加载的模块或已改动，会先自动加载：
 
@@ -97,12 +97,12 @@ let tokens = await session.highlight('Main.idr')    // [{ range, kind: 'type' | 
 ```
 
 - `RichText` 是 Idris 排版后的文本加语义区间：`{ text, spans: [{ start, end, kind, name? }] }`，`start`/`end` 是 `text` 的字符串下标，`kind` 为 `type`、`constructor`、`function`、`bound`、`keyword`、`hole`、`pragma`，可以据此着色或做成可点击的名字。
-- 悬停局部变量时 `local` 为 `true`，类型取自该位置的上下文：同名局部变量遮蔽全局定义，依赖模式匹配后显示收窄并归约后的类型（如 `pick True x` 中 `x : Nat`），归约前的形式（`if True then Nat else String`）放在 `unreduced`。全局名字附带文档注释（去掉了缩进）。
+- 悬停局部变量时 `local` 为 `true`，类型取自该位置的上下文：同名局部变量遮蔽全局定义，依赖模式匹配后显示收窄并归约后的类型（如 `pick True x` 中 `x : Nat`），归约前的形式（`if True then Nat else String`）放在 `unreduced`。全局名字附带文档注释（去掉了缩进）。类型签名里的绑定名（`(b : Bool) -> ...` 中的 `b`）和原始类型（`String : Type`）也有结果。
 - 随包标准库没有源码，跳转到库定义时 `location.file` 为 `null`。声明范围包含文档注释。
 - 语义高亮来自 Idris 自身的检查结果，能区分类型、构造器、函数和绑定变量。
 - 加载后查询本身只需几毫秒。
 
-示例见 [examples/session-queries.js](./examples/session-queries.js)。
+示例见 [packages/examples/session-queries.js](https://github.com/lsby/idris2-wasm/blob/main/packages/examples/session-queries.js)。
 
 #### 交互式编辑与补全
 
@@ -156,7 +156,7 @@ let { diagnostics } = await session.load('Main.idr')
 包里带一个标准的 LSP 语言服务器，编辑器可以直接接入，得到和装插件类似的体验：
 
 - 打开或修改文件后自动检查并标出错误；洞（`?name`）以提示级诊断显示目标类型和上下文。
-- 悬停显示类型和文档（局部变量显示依赖模式匹配收窄后的类型），跳转到定义，来自 Idris 的语义高亮。
+- 悬停显示类型和文档（局部变量显示依赖模式匹配收窄后的类型；关键字显示一句说明，`module`/`import` 后的模块名显示模块），跳转到定义，来自 Idris 的语义高亮。
 - 补全：局部变量、可见的全局名字（带类型）、关键字，输入 `.` 时按命名空间补全。
 - 代码操作（快速修复）：光标在子句左侧的变量上时拆分情况；在类型声明的名字上时生成定义或补子句；在洞上时表达式搜索填洞、用构造器细化、提取引理、改写为 case/with 块。客户端支持延迟计算（`codeAction/resolve`）时，列表即时返回，选中后才运行 Idris。
 
@@ -190,61 +190,61 @@ startBrowserLanguageServer(channel.port1, { rootUri: 'file:///project/', files: 
 
 ### Monaco 演示
 
-[examples/monaco](./examples/monaco) 是一个完整的浏览器编辑器：Monaco 内置的 LSP 客户端直接连接上面的浏览器服务器，没有额外的适配代码。
+[packages/playground](https://github.com/lsby/idris2-wasm/tree/main/packages/playground) 是一个完整的浏览器编辑器：Monaco 内置的 LSP 客户端直接连接上面的浏览器服务器，没有额外的适配代码。
 
 ```sh
-npm run build:ts
-cd examples/monaco
-npm install
-npm run dev
+pnpm install
+pnpm run build:ts
+pnpm run dev:playground
 ```
 
 演示里可以把鼠标放到依赖模式匹配收窄的变量上看类型，按 F12 跨文件跳转，看洞的目标类型，改出类型错误，按 Ctrl+. 拆分情况、自动填洞或生成定义，以及输入时的补全。
 
 ## 从源码构建
 
-构建要求 x86-64 或 arm64（aarch64）Linux，或 WSL、Node.js 22+、Git、Python 3、GCC、GNU Make、`curl`、`patch`、GMP 和 zlib 开发包。在 Ubuntu 上：
+构建要求 x86-64 或 arm64（aarch64）Linux，或 WSL、Node.js 22+、pnpm 9+、Git、Python 3、GCC、GNU Make、`curl`、`patch`、GMP 和 zlib 开发包。在 Ubuntu 上：
 
 ```sh
 sudo apt-get update
 sudo apt-get install --yes build-essential git python3 curl patch libgmp-dev zlib1g-dev
-npm ci --ignore-scripts --no-audit --no-fund
+pnpm install --frozen-lockfile --ignore-scripts
 export AXIOM_BUILD_ROOT=/tmp/idris2-wasm-build
-npm run build
-npm run check
-npm test
-npx playwright install --with-deps chromium
-npm run test:browser
-npm pack
+pnpm run build
+pnpm run check
+pnpm test
+pnpm --filter @lsby/idris2-wasm exec playwright install --with-deps chromium
+pnpm run test:browser
+pnpm run test:playground
+pnpm --filter @lsby/idris2-wasm pack
 ```
 
 构建脚本按 `uname -m` 选择原生 Chez 宿主：x86-64 用 `ta6le`，arm64 用 `tarm64le`。宿主只用于自举 Idris 和交叉编译，生成的 Wasm 产物与宿主架构无关。构建脚本从固定提交获取源码，编译带线程的原生 Chez，再 bootstrap Idris 并生成检查器 Scheme 源码，随后交叉编译为 `tpb32l` 启动文件，最终链接到 Wasm。构建目录放在 Linux 文件系统中。Windows 用户可在 PowerShell 中运行 Node 接口，源码构建则通过 WSL 执行。首次源码构建需要较长时间；运行已有发行包无需执行这些构建步骤。
 
-详细命令与环境变量见 [scripts/README.md](https://github.com/lsby/idris2-wasm/blob/main/scripts/README.md)。`dist/` 包含运行资源、Prelude/Base TTC、许可证和来源清单；`dist/native/`、`dist/buffer/` 供测试使用，不装入发行包。
+详细命令与环境变量见 [scripts/README.md](https://github.com/lsby/idris2-wasm/blob/main/packages/core/scripts/README.md)。构建产物在 `packages/core/dist/`，包含运行资源、Prelude/Base TTC、许可证和来源清单；`dist/native/`、`dist/buffer/` 供测试使用，不装入发行包。
 
 ## 测试
 
-测试包含向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口还检查路径、限时和并发隔离。常驻会话测试覆盖多模块增量加载、依赖错误定位、文件删除、重启恢复、请求排队与超时，悬停、跳转定义、洞和语义高亮查询，以及交互式编辑和补全。LSP 测试以子进程运行 `idris2-wasm-lsp --stdio`，用官方 JSON-RPC 客户端验证诊断、增量同步、悬停、跳转、语义高亮、代码操作和补全，包括非 ASCII 行的 UTF-16 位置换算。浏览器测试通过本地服务执行相同的语言案例，并通过 browser 入口验证常驻会话（含超过通道容量的分块传输），阻止外部请求。Monaco 演示的端到端测试（`node examples/monaco/test.mjs`）在 Chromium 中经 Monaco 内置 LSP 客户端验证诊断、悬停、跨文件跳转、语义高亮、代码操作（延迟计算）和补全。
+测试包含向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口还检查路径、限时和并发隔离。常驻会话测试覆盖多模块增量加载、依赖错误定位、文件删除、重启恢复、请求排队与超时，悬停、跳转定义、洞和语义高亮查询，以及交互式编辑和补全。LSP 测试以子进程运行 `idris2-wasm-lsp --stdio`，用官方 JSON-RPC 客户端验证诊断、增量同步、悬停、跳转、语义高亮、代码操作和补全，包括非 ASCII 行的 UTF-16 位置换算。浏览器测试通过本地服务执行相同的语言案例，并通过 browser 入口验证常驻会话（含超过通道容量的分块传输），阻止外部请求。Monaco 演示的端到端测试（`pnpm run test:playground`）在 Chromium 中经 Monaco 内置 LSP 客户端验证诊断、悬停、跨文件跳转、语义高亮、代码操作（延迟计算）和补全。
 
-检查器入口位于 [checker/Checker.idr](https://github.com/lsby/idris2-wasm/blob/main/checker/Checker.idr)。一次性检查调用官方 `Idris.ModTree.buildDeps`；常驻模式用同一模块的公开函数（`getBuildMods`、`buildMods`、`ProcessIdr.process`）组合加载流程，省去 `buildDeps` 成功后把入口 TTC 连同全部导入重新读回的步骤，检查结果相同。Idris 本身的源码未作任何修改。构建细节和 Chez 的 FFI 修补代码见 [构建说明](https://github.com/lsby/idris2-wasm/blob/main/scripts/README.md)。
+检查器入口位于 [checker/Checker.idr](https://github.com/lsby/idris2-wasm/blob/main/packages/core/checker/Checker.idr)。一次性检查调用官方 `Idris.ModTree.buildDeps`；常驻模式用同一模块的公开函数（`getBuildMods`、`buildMods`、`ProcessIdr.process`）组合加载流程，省去 `buildDeps` 成功后把入口 TTC 连同全部导入重新读回的步骤，检查结果相同。Idris 本身的源码未作任何修改。构建细节和 Chez 的 FFI 修补代码见 [构建说明](https://github.com/lsby/idris2-wasm/blob/main/packages/core/scripts/README.md)。
 
 ## CI 与版本发布
 
 主分支和 PR 会从固定源码构建，执行类型检查、Node 与 Chromium 测试，并生成带 SHA-256 校验文件的 npm 安装包。测试报告和安装包保存在 Actions artifacts 中。
 
-主分支的 `package.json` 版本发生变化时，CI 在全部检查通过后自动创建 `v<version>` 标签和 GitHub Release，上传 `.tgz` 与 `SHA256SUMS`。同版本提交只运行检查；也可以手动运行工作流发布尚未生成的版本。
+主分支的 `packages/core/package.json` 版本发生变化时，CI 在全部检查通过后自动创建 `v<version>` 标签和 GitHub Release，上传 `.tgz` 与 `SHA256SUMS`。同版本提交只运行检查；也可以手动运行工作流发布尚未生成的版本。
 
 例如更新补丁版本：
 
 ```sh
-npm version patch --no-git-tag-version
-git add package.json package-lock.json
+npm version patch --no-git-tag-version --prefix packages/core
+git add packages/core/package.json
 git commit -m "Release next patch version"
 git push origin main
 ```
 
 此流程发布到 GitHub Releases。上游源码版本固定在 `scripts/versions.sh`；升级上游时需要同步相关入口和标准库路径并重新完成测试。
 
-适配层和构建脚本使用 MIT 许可证；上游组件的许可证见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) 及发行包的 `dist/licenses/`。
+适配层和构建脚本使用 MIT 许可证；上游组件的许可证见 [THIRD_PARTY_NOTICES.md](https://github.com/lsby/idris2-wasm/blob/main/THIRD_PARTY_NOTICES.md) 及发行包的 `dist/licenses/`。
 
 独立的冻结备份与断网恢复流程见 [offline/README.md](https://github.com/lsby/idris2-wasm/blob/main/offline/README.md)，该流程仍只支持 x86-64。正常构建继续使用官方来源。

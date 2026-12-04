@@ -77,6 +77,45 @@ function 转码点(行: string, utf16列: number): number {
   return 计数 + Math.max(0, utf16列 - 偏移)
 }
 
+// 悬停在关键字上时显示的一句话说明。
+const 关键字说明: Record<string, string> = {
+  module: 'declares the name of this module.',
+  import: 'brings the public names of another module into scope.',
+  public: '`public export` exports a name together with its definition.',
+  export: 'exports a name; with `public`, its definition too.',
+  private: 'the name is visible only in this module.',
+  data: 'declares a data type and its constructors.',
+  record: 'declares a record type with named fields.',
+  interface: 'declares an interface (a type class).',
+  implementation: 'gives an implementation of an interface.',
+  where: 'starts local definitions or the body of a declaration.',
+  let: 'binds a local value.',
+  in: 'ends a `let` binding.',
+  case: 'pattern matches on a value.',
+  of: 'starts the alternatives of a `case`.',
+  if: 'chooses between two branches by a `Bool`.',
+  then: 'the branch taken when the condition is `True`.',
+  else: 'the branch taken when the condition is `False`.',
+  do: 'starts a block in `do` notation.',
+  with: 'matches on an intermediate result in a clause.',
+  rewrite: 'rewrites the goal with an equality proof.',
+  impossible: 'marks a clause that cannot match.',
+  namespace: 'groups declarations under a nested namespace.',
+  parameters: 'declares parameters shared by a block of definitions.',
+  mutual: 'starts a block of mutually recursive definitions.',
+  total: 'requires the definition to be total (covering and terminating).',
+  partial: 'allows the definition to be partial.',
+  covering: 'requires the definition to cover every input.',
+  forall: 'binds implicit arguments with erased multiplicity.',
+  auto: 'an implicit argument found by proof search.',
+  default: 'an implicit argument with a default value.',
+  using: 'brings named implementations into scope.',
+  infixl: 'declares a left-associative operator.',
+  infixr: 'declares a right-associative operator.',
+  infix: 'declares a non-associative operator.',
+  prefix: 'declares a prefix operator.',
+}
+
 function 富文本转Markdown(文本: RichText): string {
   return '```idris\n' + 文本.text + '\n```'
 }
@@ -284,7 +323,7 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     if (相对路径 === null) return null
     try {
       let 信息 = await 会话.typeAt(相对路径, 会话位置(相对路径, 参数.position))
-      if (信息 === null) return null
+      if (信息 === null) return 语法悬停(相对路径, 参数.position)
       let 部分 = [富文本转Markdown(信息.type)]
       if (信息.unreduced !== null) 部分.push('Before reduction:\n' + 富文本转Markdown(信息.unreduced))
       if (信息.docs !== null) 部分.push(信息.docs.text)
@@ -294,6 +333,36 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
       return null
     }
   })
+
+  // Idris 没有类型信息的位置：module/import 后的模块名，以及关键字。
+  function 语法悬停(相对路径: string, 位置: { line: number; character: number }): Hover | null {
+    let 文本 = 行文本(相对路径, 位置.line)
+    let 模块行 = /^(\s*(?:module|import(?:\s+public)?)\s+)([\p{L}\p{N}_'.]+)/u.exec(文本)
+    if (模块行 !== null) {
+      let 起 = (模块行[1] ?? '').length
+      let 止 = 起 + (模块行[2] ?? '').length
+      if (位置.character >= 起 && 位置.character <= 止)
+        return {
+          contents: { kind: 'markdown', value: '```idris\nmodule ' + 模块行[2] + '\n```' },
+          range: { start: { line: 位置.line, character: 起 }, end: { line: 位置.line, character: 止 } },
+        }
+    }
+    // 注释和文档注释里的词不当作关键字。
+    let 注释 = 文本.search(/--|\|\|\|/)
+    if (注释 >= 0 && 位置.character >= 注释) return null
+    for (let 匹配 of 文本.matchAll(/[A-Za-z_][\w']*/g)) {
+      let 起 = 匹配.index
+      let 止 = 起 + 匹配[0].length
+      if (位置.character < 起 || 位置.character > 止) continue
+      let 说明 = 关键字说明[匹配[0]]
+      if (说明 === undefined) return null
+      return {
+        contents: { kind: 'markdown', value: '```idris\n' + 匹配[0] + '\n```\n\n---\n\nKeyword: ' + 说明 },
+        range: { start: { line: 位置.line, character: 起 }, end: { line: 位置.line, character: 止 } },
+      }
+    }
+    return null
+  }
 
   connection.onDefinition(async (参数): Promise<Location[]> => {
     let 相对路径 = 路径(参数.textDocument.uri)

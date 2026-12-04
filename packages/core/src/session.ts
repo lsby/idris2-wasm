@@ -60,6 +60,42 @@ function 单行文本(结果: unknown): string {
   return (结果 as { text?: string }).text ?? ''
 }
 
+// Idris 的原始类型常量，以及 Type 本身。
+const 原始类型 = new Set([
+  'Type',
+  'Int',
+  'Integer',
+  'Int8',
+  'Int16',
+  'Int32',
+  'Int64',
+  'Bits8',
+  'Bits16',
+  'Bits32',
+  'Bits64',
+  'Double',
+  'Char',
+  'String',
+])
+
+/** 同一声明里（到下一个顶格行或空行为止）同名标识符在 词 之后的出现位置，最多 5 处。 */
+function 签名内后续出现(文本: string, 词: { 词: string; 范围: SourceRange }): SourcePosition[] {
+  let 行 = 文本.split('\n')
+  let 结果: SourcePosition[] = []
+  let 模式 = /[\p{L}\p{N}_']+/gu
+  for (let 下标 = 词.范围.line - 1; 下标 < 行.length && 结果.length < 5; 下标++) {
+    let 码点 = [...(行[下标] ?? '')]
+    if (下标 > 词.范围.line - 1 && (码点.length === 0 || /\s/u.test(码点[0] ?? '') === false)) break
+    let 行文本 = 码点.join('')
+    for (let 匹配 of 行文本.matchAll(模式)) {
+      let 列 = [...行文本.slice(0, 匹配.index)].length + 1
+      if (下标 === 词.范围.line - 1 && 列 <= 词.范围.column) continue
+      if (匹配[0] === 词.词 && 码点[列 - 2] !== '?') 结果.push({ line: 下标 + 1, column: 列 })
+    }
+  }
+  return 结果.slice(0, 5)
+}
+
 function 转义(文本: string): string {
   return '"' + 文本.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'
 }
@@ -131,6 +167,39 @@ export class IdrisSession {
    * no name there. Queries load `file` first if it is not the loaded module or files changed since.
    */
   async typeAt(file: string, position: SourcePosition): Promise<HoverInfo | null> {
+    let 结果 = await this.#查类型(file, position)
+    if (结果 !== null) return 结果
+    // Idris 的元数据里没有的两类位置，在这里补上。
+    let 词 = 位置上的词(this.#文件.get(file) ?? '', position)
+    if (词 === null || 词.词.startsWith('?')) return null
+    // 原始类型（String、Int……）在 Idris 里是常量而不是名字，没有名字位置。
+    if (原始类型.has(词.词)) {
+      let 名字 = 词.词
+      return {
+        name: 名字,
+        range: 词.范围,
+        local: false,
+        type: {
+          text: `${名字} : Type`,
+          spans: [
+            { start: 0, end: 名字.length, kind: 'type', name: 名字 },
+            { start: 名字.length + 3, end: 名字.length + 7, kind: 'type', name: 'Type' },
+          ],
+        },
+        unreduced: null,
+        docs: { text: 名字 === 'Type' ? 'The type of types.' : 'A primitive type.', spans: [] },
+      }
+    }
+    // 类型签名里的绑定名（如 (b : Bool) -> ... 里的 b）：Idris 只为 lambda/let/case 的绑定
+    // 记录类型，Pi 绑定没有。改用同一签名里该名字之后的出现处。
+    for (let 后处 of 签名内后续出现(this.#文件.get(file) ?? '', 词)) {
+      let 信息 = await this.#查类型(file, 后处)
+      if (信息 !== null && 信息.local === true && 信息.name === 词.词) return { ...信息, range: 词.范围 }
+    }
+    return null
+  }
+
+  async #查类型(file: string, position: SourcePosition): Promise<HoverInfo | null> {
     let [行, 列] = 转换位置参数(position)
     return 转换悬停((await this.#查询(file, `(:type-at ${转义(file)} ${行} ${列})`)) as Parameters<typeof 转换悬停>[0])
   }

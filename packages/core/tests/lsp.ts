@@ -116,6 +116,20 @@ try {
   assert.match(JSON.stringify(中文悬停?.contents), /\(\+\+\) : String -> String -> String/)
   LSP结果.push('悬停（含非 ASCII 行的位置换算）')
 
+  // Idris 没有类型信息的位置：关键字给出说明，import 后的模块名显示模块。
+  let 悬停于 = async (行: number, 列: number): Promise<string> =>
+    JSON.stringify(
+      ((await 连接.sendRequest('textDocument/hover', {
+        textDocument: { uri: 主地址 },
+        position: { line: 行, character: 列 },
+      })) as Hover | null)?.contents ?? null,
+    )
+  assert.match(await 悬停于(1, 2), /Keyword: brings the public names/)
+  assert.match(await 悬停于(1, 10), /module Lib\.Helper/)
+  assert.match(await 悬停于(3, '标签 : '.length + 1), /String : Type/)
+  assert.equal(await 悬停于(3, '标签 '.length), 'null')
+  LSP结果.push('悬停：关键字、模块名与原始类型')
+
   // 跳转到未打开、从磁盘读入的依赖文件，落在名字上而不是文档注释上。
   let 定义 = (await 连接.sendRequest('textDocument/definition', {
     textDocument: { uri: 主地址 },

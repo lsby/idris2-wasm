@@ -31,7 +31,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 9
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -107,7 +107,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: test-reports-${{ github.sha }}
-          path: results/
+          path: packages/core/results/
           if-no-files-found: ignore
           retention-days: 14
 
@@ -141,7 +141,7 @@ jobs:
           if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
             tag_sha=$(git rev-list --max-count=1 "$RELEASE_TAG")
             if [[ "$tag_sha" != "$TARGET_SHA" ]]; then
-              printf 'Tag %s already points to a different commit. Bump package.json version.\n' "$RELEASE_TAG" >&2
+              printf 'Tag %s already points to a different commit. Bump packages/core/package.json version.\n' "$RELEASE_TAG" >&2
               exit 1
             fi
           fi

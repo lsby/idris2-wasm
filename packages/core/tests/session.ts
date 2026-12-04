@@ -206,6 +206,16 @@ assert.deepEqual(await 局部类型(22, 'p', 2), ['p : String', 'p : Payload S']
 assert.deepEqual((await 局部类型(26, 'ys', 2))[0], 'ys : Vect len a')
 会话结果.push('局部类型随上下文与依赖模式匹配收窄')
 
+// Idris 元数据里没有的位置：签名里的 Pi 绑定名、原始类型。
+assert.deepEqual(await 局部类型(7, 'b', 1), ['b : Bool', null])
+assert.deepEqual(await 局部类型(11, 'n', 1), ['n : Nat', null])
+let 原始 = await 会话.typeAt('Narrow.idr', { line: 4, column: 5 })
+assert.deepEqual([原始?.type.text, 原始?.range], [
+  'String : Type',
+  { line: 4, column: 5, endLine: 4, endColumn: 11 },
+])
+会话结果.push('签名里的绑定名与原始类型')
+
 // 交互式编辑：结果是对源码的修改，不写回文件。
 let 编辑源码 = [
   'module Edit',
