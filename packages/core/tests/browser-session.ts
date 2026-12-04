@@ -132,8 +132,8 @@ try {
   assert.equal(返回.查询.悬停?.docs?.text, '文档')
   assert.deepEqual(返回.查询.洞名, ['Query.rest'])
   assert.ok(返回.查询.高亮数量 > 0)
-  // Idris 记录的声明范围从文档注释开始。
-  assert.deepEqual(返回.查询.定义行, [3])
+  // 定义的范围是声明里的名字本身，不是从文档注释开始。
+  assert.deepEqual(返回.查询.定义行, [4])
   assert.deepEqual(浏览器错误, [])
   assert.deepEqual(外部请求, [])
   console.log(JSON.stringify(返回.记录))
