@@ -1,9 +1,115 @@
-// 演示用的小项目：两个模块，其中一个带洞和依赖类型。
+// 示例项目：Main.idr 是最简单的入口（运行面板执行它的 main），其他文件各演示一个主题。
 export const files = {
   'Main.idr': `module Main
 
+main : IO ()
+main = putStrLn "hello, world!"
+`,
+  'Shapes.idr': `module Shapes
+
+-- 简单的建模：用一个和类型把几种图形表示成同一个类型，
+-- 再用模式匹配为每种图形分别计算。
+-- 在下面的求值面板试试：area (Rect 3 4)、totalArea shapes、map show shapes
+
+||| 平面图形。
+public export
+data Shape
+  = Circle Double                  -- 圆：半径
+  | Rect Double Double             -- 矩形：宽、高
+  | Triangle Double Double Double  -- 三角形：三条边长
+
+||| 面积；三角形用海伦公式。
+export
+area : Shape -> Double
+area (Circle r) = pi * r * r
+area (Rect w h) = w * h
+area (Triangle a b c) =
+  let s = (a + b + c) / 2 in
+      sqrt (s * (s - a) * (s - b) * (s - c))
+
+||| 周长。
+export
+perimeter : Shape -> Double
+perimeter (Circle r) = 2 * pi * r
+perimeter (Rect w h) = 2 * (w + h)
+perimeter (Triangle a b c) = a + b + c
+
+||| 按比例放大或缩小。
+export
+scale : Double -> Shape -> Shape
+scale k (Circle r) = Circle (k * r)
+scale k (Rect w h) = Rect (k * w) (k * h)
+scale k (Triangle a b c) = Triangle (k * a) (k * b) (k * c)
+
+-- 求值结果里的字符串会被转义，所以这里只用 ASCII。
+export
+Show Shape where
+  show (Circle r) = "Circle r=" ++ show r
+  show (Rect w h) = "Rect " ++ show w ++ "x" ++ show h
+  show (Triangle a b c) = "Triangle " ++ show a ++ "/" ++ show b ++ "/" ++ show c
+
+||| 一组图形的总面积。
+export
+totalArea : List Shape -> Double
+totalArea = sum . map area
+
+export
+shapes : List Shape
+shapes = [Circle 1, Rect 3 4, Triangle 3 4 5, scale 2 (Rect 1 1)]
+`,
+  'Proofs.idr': `module Proofs
+
+import Data.Vect
+
+-- 类型即命题，程序即证明：类型检查通过，证明就成立。
+-- %default total 要求每个函数都是全函数（覆盖所有情况并且终止），否则证明不可信。
+%default total
+
+||| n + 0 = n。加法按第一个参数递归定义，所以要对 n 归纳。
+plusZero : (n : Nat) -> n + 0 = n
+plusZero Z = Refl
+plusZero (S k) = cong S (plusZero k)
+
+||| 加法结合律。
+plusAssoc : (a, b, c : Nat) -> a + (b + c) = (a + b) + c
+plusAssoc Z b c = Refl
+plusAssoc (S k) b c = cong S (plusAssoc k b c)
+
+||| 偶数的归纳定义：0 是偶数；n 是偶数，则 n + 2 也是。
+public export
+data Even : Nat -> Type where
+  EvenZ : Even Z
+  EvenSS : Even n -> Even (S (S n))
+
+||| 两个偶数之和还是偶数。
+evenPlus : Even m -> Even n -> Even (m + n)
+evenPlus EvenZ en = en
+evenPlus (EvenSS em) en = EvenSS (evenPlus em en)
+
+||| 4 是偶数：证明就是一个具体的值。
+fourIsEven : Even 4
+fourIsEven = EvenSS (EvenSS EvenZ)
+
+||| 1 不是偶数：没有构造子能产生 Even 1，两种情况都是 impossible。
+oneNotEven : Not (Even 1)
+oneNotEven EvenZ impossible
+oneNotEven (EvenSS _) impossible
+
+||| 长度写进类型：取头部只接受非空向量，不需要处理空的情况。
+safeHead : Vect (S n) a -> a
+safeHead (x :: _) = x
+
+||| 对向量做 map，长度不变由类型保证。
+mapKeepsLength : (f : a -> b) -> (xs : Vect n a) -> length (map f xs) = length xs
+mapKeepsLength f [] = Refl
+mapKeepsLength f (x :: xs) = cong S (mapKeepsLength f xs)
+`,
+  'Holes.idr': `module Holes
+
 import Data.Vect
 import Shapes
+
+-- 编辑器的交互功能：把鼠标放到名字上看类型，按 Ctrl+. 打开代码操作。
 
 ||| 把两个向量拼起来，长度在类型里相加。
 joinV : Vect n a -> Vect m a -> Vect (n + m) a
@@ -15,8 +121,8 @@ pick True x = show (x + 1)
 pick False x = x ++ "!"
 
 -- 洞 ?rest 的目标类型和上下文显示在提示里。
-totalArea : List Shape -> Double
-totalArea shapes = ?rest
+describeAll : List Shape -> String
+describeAll shapes = ?rest
 
 -- 改成 Vect 3 Nat 试试类型错误。
 three : Vect 2 Nat
@@ -32,16 +138,5 @@ pairUp x y = ?pairUp_rhs
 
 -- 光标放在 swap 上按 Ctrl+. 生成定义；在空行输入名字的开头试试补全。
 swap : (a, b) -> (b, a)
-`,
-  'Shapes.idr': `module Shapes
-
-public export
-data Shape = Circle Double | Rect Double Double
-
-||| 图形的面积。
-export
-area : Shape -> Double
-area (Circle r) = 3.14159 * r * r
-area (Rect w h) = w * h
 `,
 }

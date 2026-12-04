@@ -123,22 +123,42 @@ kbd {
 #loading .error { color: #f48771; max-width: 80%; white-space: pre-wrap; text-align: center; }
 #loading button { background: #0e639c; color: #fff; border: 0; padding: 6px 16px; cursor: pointer; }
 
-/* 面板 */
+/* 面板：求值和运行两个视图，可以收起（Ctrl+J） */
 #panel { flex: none; border-top: 1px solid var(--border); background: var(--bg); }
-.panel-title { display: flex; gap: 16px; padding: 0 12px; height: 30px; align-items: center; font-size: 11px; text-transform: uppercase; }
-.panel-title .active { color: #e7e7e7; border-bottom: 1px solid #e7e7e7; padding: 6px 0 4px; }
+.panel-title { display: flex; gap: 4px; padding: 0 8px 0 4px; height: 30px; align-items: center; }
+.panel-title .spacer, #run-bar .spacer { flex: 1; }
+.panel-tab {
+  background: none; border: 0; color: #969696; cursor: pointer; font-size: 11px; text-transform: uppercase;
+  padding: 6px 8px 4px; border-bottom: 1px solid transparent;
+}
+.panel-tab:hover { color: #e7e7e7; }
+#panel:not(.collapsed) .panel-tab.active { color: #e7e7e7; border-bottom-color: #e7e7e7; }
+.panel-action {
+  width: 22px; height: 22px; border: 0; padding: 0; border-radius: 4px; background: none; color: #c5c5c5;
+  cursor: pointer; display: flex; align-items: center; justify-content: center;
+}
+.panel-action:hover { background: rgba(90, 93, 94, 0.31); }
+#panel.collapsed #panel-toggle svg { transform: rotate(180deg); }
+#panel.collapsed .panel-view { display: none; }
 #eval { display: flex; gap: 8px; padding: 2px 12px 6px; }
 #eval input {
   flex: 1; background: #3c3c3c; color: #ddd; border: 1px solid transparent; padding: 4px 8px; outline: none;
   font: 13px ui-monospace, Menlo, Consolas, monospace;
 }
 #eval input:focus { border-color: var(--accent); }
-#eval button { background: #0e639c; color: #fff; border: 0; padding: 4px 12px; cursor: pointer; }
-#eval button:hover { background: #1177bb; }
-#eval-output { margin: 0; max-height: 9em; overflow: auto; padding: 0 12px 6px; font: 13px ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; }
+#eval button, #run { background: #0e639c; color: #fff; border: 0; padding: 4px 12px; cursor: pointer; }
+#eval button:hover, #run:hover { background: #1177bb; }
+#run.running { background: #a1260d; }
+#run.running:hover { background: #c72e0f; }
+#eval-output, #run-output {
+  margin: 0; height: 9em; overflow: auto; padding: 0 12px 6px; font: 13px ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap;
+}
 #eval-output div { padding: 3px 0; border-bottom: 1px solid #2d2d2d; }
 #eval-output .expr { color: #888; }
-#eval-output .error { color: #f48771; }
+#eval-output .error, #run-output .error { color: #f48771; }
+#run-bar { display: flex; gap: 8px; align-items: center; padding: 2px 8px 6px 12px; }
+#run-status { color: #969696; font-size: 12px; }
+#run-output .note { color: #888; }
 
 /* 状态栏 */
 #statusbar { height: 22px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 6px; background: var(--accent); color: #fff; font-size: 12px; }

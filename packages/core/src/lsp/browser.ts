@@ -4,7 +4,13 @@ import { BrowserMessageReader, BrowserMessageWriter, createConnection } from 'vs
 import { type BrowserSessionOptions, getSession } from '../browser.js'
 import { type LanguageServerOptions, startLanguageServer } from './server.js'
 
-export { tokenTypes, type EvaluateParams, type EvaluateResult } from './server.js'
+export {
+  tokenTypes,
+  type CompileParams,
+  type CompileResult,
+  type EvaluateParams,
+  type EvaluateResult,
+} from './server.js'
 
 export type BrowserLanguageServerOptions = BrowserSessionOptions &
   Pick<LanguageServerOptions, 'debounceMs' | 'files' | 'rootUri'>

@@ -291,7 +291,7 @@ function 离开并刷新() {
   location.reload()
 }
 
-// 快捷键：Ctrl+S 保存，Ctrl+Alt+S 全部保存，Alt+W（浏览器允许时也包括 Ctrl+W）关闭标签页。
+// 快捷键：Ctrl+S 保存，Ctrl+Alt+S 全部保存，Alt+W（浏览器允许时也包括 Ctrl+W）关闭标签页，Ctrl+J 收起或展开面板。
 addEventListener(
   'keydown',
   (事件) => {
@@ -304,6 +304,9 @@ addEventListener(
     } else if ((事件.altKey && !主键 && 键 === 'w') || (主键 && !事件.altKey && 键 === 'w')) {
       事件.preventDefault()
       if (当前 !== null) void 关闭(当前)
+    } else if (主键 && !事件.altKey && !事件.shiftKey && 键 === 'j') {
+      事件.preventDefault()
+      切换面板()
     }
   },
   true,
@@ -676,7 +679,55 @@ if (起始 !== undefined) 打开(起始)
 渲染()
 状态.textContent = '加载标准库并检查…'
 
-// 求值面板：idris2/evaluate 请求，在当前项目文件的上下文里规约表达式（与 Idris REPL 相同）。
+// 底部面板 ----------------------------------------------------------------
+// 两个视图：求值和运行。像 VS Code 一样可以收起（Ctrl+J 或右上角的按钮），状态按版本存在浏览器里。
+
+const 面板 = document.getElementById('panel')
+const 面板存储键 = `idris2-wasm-playground:${构建.channel}:panel`
+const 面板状态 = (() => {
+  try {
+    const 数据 = JSON.parse(localStorage.getItem(面板存储键) ?? 'null')
+    return { view: 数据?.view === 'run' ? 'run' : 'eval', collapsed: 数据?.collapsed === true }
+  } catch {
+    return { view: 'eval', collapsed: false }
+  }
+})()
+function 渲染面板() {
+  面板.classList.toggle('collapsed', 面板状态.collapsed)
+  for (const 标签页 of 面板.querySelectorAll('.panel-tab')) {
+    const 选中 = 标签页.dataset.view === 面板状态.view
+    标签页.classList.toggle('active', 选中)
+    标签页.setAttribute('aria-selected', String(选中))
+  }
+  for (const 视图 of 面板.querySelectorAll('.panel-view')) 视图.hidden = 视图.dataset.view !== 面板状态.view
+  const 切换按钮 = document.getElementById('panel-toggle')
+  切换按钮.title = 面板状态.collapsed ? '展开面板 (Ctrl+J)' : '收起面板 (Ctrl+J)'
+  切换按钮.setAttribute('aria-label', 面板状态.collapsed ? '展开面板' : '收起面板')
+  try {
+    localStorage.setItem(面板存储键, JSON.stringify(面板状态))
+  } catch {}
+}
+function 切换面板(展开 = 面板状态.collapsed) {
+  面板状态.collapsed = !展开
+  渲染面板()
+  if (展开) 面板.querySelector(`.panel-view[data-view="${面板状态.view}"] input, #run`)?.focus()
+  else 编辑器.focus()
+}
+function 显示视图(视图) {
+  面板状态.view = 视图
+  面板状态.collapsed = false
+  渲染面板()
+}
+for (const 标签页 of 面板.querySelectorAll('.panel-tab'))
+  标签页.addEventListener('click', () => {
+    // 点已选中的标签页收起面板，和 VS Code 一样。
+    if (标签页.dataset.view === 面板状态.view && !面板状态.collapsed) 切换面板(false)
+    else 显示视图(标签页.dataset.view)
+  })
+document.getElementById('panel-toggle').addEventListener('click', () => 切换面板())
+渲染面板()
+
+// 求值：idris2/evaluate 请求，在当前项目文件的上下文里规约表达式（与 Idris REPL 相同）。
 const 求值输出 = document.getElementById('eval-output')
 document.getElementById('eval').addEventListener('submit', async (事件) => {
   事件.preventDefault()
@@ -701,6 +752,107 @@ document.getElementById('eval').addEventListener('submit', async (事件) => {
   }
   行.append(输入行, 结果行)
   求值输出.prepend(行)
+})
+
+// 运行：约定入口是 Main.idr 的 main（暂时不引入配置文件）。服务器用 Idris 的 JavaScript 后端
+// 把它编译成浏览器程序，在一个单独的 Worker 里执行：putStr 等输出经 console.log 显示在这里，
+// 死循环可以随时停止，也碰不到页面本身。按编辑器里的当前内容运行，不要求先保存。
+const 主模块 = 'Main.idr'
+const 运行按钮 = document.getElementById('run')
+const 运行状态 = document.getElementById('run-status')
+const 运行输出 = document.getElementById('run-output')
+let 运行中 = null // { 停止 } | null
+let 运行序号 = 0
+
+function 输出(文本, 类名) {
+  const 贴底 = 运行输出.scrollHeight - 运行输出.scrollTop - 运行输出.clientHeight < 4
+  const 最后 = 运行输出.lastChild
+  // 连续的普通输出合并成一段文本，putStr 不带换行时接在同一行后面。
+  if (类名 === undefined && 最后?.nodeType === Node.TEXT_NODE) 最后.appendData(文本)
+  else 运行输出.append(类名 === undefined ? document.createTextNode(文本) : 元素('span', 类名, 文本))
+  // 只保留最近约 20 万字符，死循环一直输出也不会拖垮页面。
+  let 多余 = 运行输出.textContent.length - 200000
+  while (多余 > 0 && 运行输出.firstChild !== null) {
+    const 首个 = 运行输出.firstChild
+    const 长度 = 首个.textContent.length
+    if (长度 <= 多余 || 首个.nodeType !== Node.TEXT_NODE) 首个.remove()
+    else 首个.deleteData(0, 多余)
+    多余 -= 长度
+  }
+  if (贴底) 运行输出.scrollTop = 运行输出.scrollHeight
+}
+function 换行再输出(文本, 类名) {
+  if (运行输出.textContent !== '' && !运行输出.textContent.endsWith('\n')) 输出('\n')
+  输出(文本, 类名)
+}
+function 结束运行(说明) {
+  运行中 = null
+  运行按钮.textContent = '▶ 运行'
+  运行按钮.classList.remove('running')
+  运行状态.textContent = 说明
+}
+
+// Worker 里先换掉 console，再执行生成的程序；同步执行完就报告结束。
+const 运行前言 = `const 发送 = (kind) => (...值) => postMessage({ kind, text: 值.map(String).join(' ') });
+const console = { log: 发送('out'), info: 发送('out'), debug: 发送('out'), warn: 发送('err'), error: 发送('err') };
+`
+
+async function 运行() {
+  if (运行中 !== null) {
+    运行中.停止()
+    return
+  }
+  显示视图('run')
+  const 文件 = 模型.get(主模块)
+  if (文件 === undefined) {
+    换行再输出(`项目里没有 ${主模块}：运行的入口是 ${主模块} 里的 main。\n`, 'error')
+    return
+  }
+  const 序号 = ++运行序号
+  let 已停止 = false
+  运行中 = { 停止: () => ((已停止 = true), 结束运行('已取消')) }
+  运行按钮.textContent = '■ 停止'
+  运行按钮.classList.add('running')
+  运行状态.textContent = `编译 ${主模块}…`
+  运行输出.textContent = ''
+  const 回复 = await 请求服务器('idris2/compile', { textDocument: { uri: 文件.uri.toString(true) } })
+  if (已停止 || 序号 !== 运行序号) return
+  if (回复.error) {
+    输出(`${回复.error.message}\n`, 'error')
+    结束运行('编译失败')
+    return
+  }
+  const 地址 = URL.createObjectURL(new Blob([运行前言, 回复.result.javascript, '\n;postMessage({ kind: "done" })\n'], { type: 'text/javascript' }))
+  const 工作线程 = new Worker(地址)
+  const 开始 = performance.now()
+  const 用时 = () => `${Math.round(performance.now() - 开始)} ms`
+  const 收尾 = (说明) => {
+    工作线程.terminate()
+    URL.revokeObjectURL(地址)
+    if (运行中 !== null && 序号 === 运行序号) 结束运行(说明)
+  }
+  运行中 = {
+    停止: () => {
+      收尾('已停止')
+      换行再输出(`程序被停止（${用时()}）\n`, 'note')
+    },
+  }
+  运行状态.textContent = `运行 ${主模块} 的 main…`
+  工作线程.onmessage = (事件) => {
+    const { kind, text } = 事件.data
+    if (kind === 'out') 输出(text)
+    else if (kind === 'err') 输出(text, 'error')
+    else if (kind === 'done') 收尾(`运行结束（${用时()}）`)
+  }
+  工作线程.onerror = (事件) => {
+    事件.preventDefault()
+    换行再输出(`运行出错：${事件.message}\n`, 'error')
+    收尾('运行出错')
+  }
+}
+运行按钮.addEventListener('click', () => void 运行())
+document.getElementById('run-clear').addEventListener('click', () => {
+  运行输出.textContent = ''
 })
 
 window.idrisDemo = { monaco, 编辑器, 模型 }

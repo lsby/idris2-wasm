@@ -57,13 +57,29 @@
             <button id="loading-retry" type="button" hidden>重试</button>
           </div>
         </div>
-        <section id="panel" aria-label="求值">
-          <div class="panel-title"><span class="active">求值</span></div>
-          <form id="eval">
-            <input id="expr" autocomplete="off" spellcheck="false" placeholder="在当前模块里求值一个表达式，例如 joinV [1, 2] [3]" />
-            <button type="submit">求值</button>
-          </form>
-          <pre id="eval-output"></pre>
+        <section id="panel" aria-label="面板">
+          <div class="panel-title" role="tablist">
+            <button type="button" class="panel-tab active" role="tab" data-view="eval">求值</button>
+            <button type="button" class="panel-tab" role="tab" data-view="run">运行</button>
+            <span class="spacer"></span>
+            <button type="button" id="panel-toggle" class="panel-action" title="收起面板 (Ctrl+J)" aria-label="收起面板"><svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M3.6 6.1 8 10.5l4.4-4.4.7.7L8 11.9 2.9 6.8z"/></svg></button>
+          </div>
+          <div class="panel-view" data-view="eval">
+            <form id="eval">
+              <input id="expr" autocomplete="off" spellcheck="false" placeholder="在当前模块里求值一个表达式，例如 area (Rect 3 4)" />
+              <button type="submit">求值</button>
+            </form>
+            <pre id="eval-output"></pre>
+          </div>
+          <div class="panel-view" data-view="run" hidden>
+            <div id="run-bar">
+              <button type="button" id="run">▶ 运行</button>
+              <span id="run-status">编译 Main.idr 并运行它的 main</span>
+              <span class="spacer"></span>
+              <button type="button" id="run-clear" class="panel-action" title="清空输出" aria-label="清空输出"><svg viewBox="0 0 16 16" width="16" height="16"><path fill="currentColor" d="M10 3h3v1h-1v9.5l-.5.5h-7l-.5-.5V4H3V3h3V2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1zM9 2H7v1h2zM5 4v9h6V4zm1 2h1v5H6zm3 0h1v5H9z"/></svg></button>
+            </div>
+            <pre id="run-output"></pre>
+          </div>
         </section>
       </main>
     </div>

@@ -569,6 +569,25 @@ evalJson input = do
     REPLError doc => throw (GenericMsg EmptyFC (plainText doc))
     _ => throw (GenericMsg EmptyFC "Unexpected evaluation result")
 
+-- 编译 -------------------------------------------------------------------
+-- 与 REPL 的 :compile 相同：在已加载模块的上下文里把 main 编译成 JavaScript（浏览器 FFI），
+-- 返回生成的代码。compileAndInlineAll 会改动上下文，宿主之后重新加载文件再做其他查询。
+
+compileJson : {auto c : Ref Ctxt Defs} ->
+              {auto s : Ref Syn SyntaxInfo} ->
+              {auto m : Ref MD Metadata} ->
+              {auto u : Ref UST UState} ->
+              {auto o : Ref ROpts REPLOpts} ->
+              Core String
+compileJson = do
+  setOutputDir (Just "/out")
+  tm <- prepareMain
+  Just path <- compile codegenJavascript tm "main.js"
+    | Nothing => throw (InternalError "Code generation produced no output")
+  Right code <- coreLift (readFile path)
+    | Left err => throw (FileErr path err)
+  pure ("{\"javascript\":" ++ jsonString code ++ "}")
+
 -- 补全 -------------------------------------------------------------------
 
 nameKind : Def -> String
@@ -709,6 +728,9 @@ runCommand (SExpList [SymbolAtom "expr-search-next"]) = runEdit ExprSearchNext
 runCommand (SExpList [SymbolAtom "eval", StringAtom file, StringAtom input]) = do
   requireLoaded file
   okWith <$> evalJson input
+runCommand (SExpList [SymbolAtom "compile", StringAtom file]) = do
+  requireLoaded file
+  okWith <$> compileJson
 runCommand (SExpList [SymbolAtom "generate-def", StringAtom file, IntegerAtom line, StringAtom name]) = do
   requireLoaded file
   runEdit (GenerateDef False (cast line) (userName name) 0)

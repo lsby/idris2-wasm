@@ -37,30 +37,42 @@ try {
   assert.ok(遮罩.总量 > 30 * 1048576, `progress total ${遮罩.总量}`)
   结果.push('加载遮罩：显示下载进度，就绪后隐藏')
 
-  // 首次检查：Main.idr 没有错误，只有一个洞。
-  const 初始 = await 页.evaluate(() => {
+  // 首次检查：入口 Main.idr 没有任何诊断；打开 Holes.idr 后只有三个洞。
+  assert.deepEqual(
+    await 页.evaluate(() => {
+      const { monaco, 模型 } = window.idrisDemo
+      return monaco.editor.getModelMarkers({ resource: 模型.get('Main.idr').uri }).length
+    }),
+    0,
+  )
+  await 页.click('#tree .row[data-path="Holes.idr"]')
+  await 页.waitForSelector('.tab.active[data-key="Holes.idr"]')
+  const 初始 = await 页.evaluate(async () => {
     const { monaco, 模型 } = window.idrisDemo
-    return monaco.editor
-      .getModelMarkers({ resource: 模型.get('Main.idr').uri })
-      .map((m) => [m.startLineNumber, m.severity, m.message])
+    for (let 次 = 0; 次 < 600; 次++) {
+      const 标记 = monaco.editor.getModelMarkers({ resource: 模型.get('Holes.idr').uri })
+      if (标记.length > 0) return 标记.map((m) => [m.startLineNumber, m.severity, m.message])
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    return []
   })
   assert.deepEqual(
     初始.map(([行, 级别]) => [行, 级别]).sort((甲, 乙) => 甲[0] - 乙[0]),
     [
-      [17, 2],
-      [25, 2],
-      [29, 2],
+      [19, 2],
+      [27, 2],
+      [31, 2],
     ],
   )
-  assert.match(初始.find(([行]) => 行 === 17)?.[2] ?? '', /shapes : List Shape\n-+\nrest : Double/)
+  assert.match(初始.find(([行]) => 行 === 19)?.[2] ?? '', /shapes : List Shape\n-+\nrest : String/)
   结果.push('打开页面后自动检查，洞显示为提示')
 
   // 悬停在依赖模式匹配收窄的变量上。
   const 悬停 = await 页.evaluate(async () => {
     const { 编辑器, 模型 } = window.idrisDemo
-    const 行 = 模型.get('Main.idr').getLineContent(12)
+    const 行 = 模型.get('Holes.idr').getLineContent(14)
     编辑器.focus()
-    编辑器.setPosition({ lineNumber: 12, column: 行.indexOf('x') + 1 })
+    编辑器.setPosition({ lineNumber: 14, column: 行.indexOf('x') + 1 })
     编辑器.trigger('test', 'editor.action.showHover', null)
     for (let 次 = 0; 次 < 100; 次++) {
       const 内容 = document.querySelector('.monaco-hover-content')?.textContent ?? ''
@@ -76,8 +88,8 @@ try {
   // 跨文件跳转到定义。
   const 跳转 = await 页.evaluate(async () => {
     const { 编辑器, 模型 } = window.idrisDemo
-    const 行 = 模型.get('Main.idr').getLineContent(16)
-    编辑器.setPosition({ lineNumber: 16, column: 行.indexOf('Shape') + 2 })
+    const 行 = 模型.get('Holes.idr').getLineContent(18)
+    编辑器.setPosition({ lineNumber: 18, column: 行.indexOf('Shape') + 2 })
     编辑器.trigger('test', 'editor.action.revealDefinition', null)
     for (let 次 = 0; 次 < 100; 次++) {
       if (编辑器.getModel().uri.path.endsWith('Shapes.idr')) break
@@ -86,16 +98,16 @@ try {
     const 位置 = 编辑器.getPosition()
     return { 文件: 编辑器.getModel().uri.path, 行: 位置.lineNumber, 列: 位置.column }
   })
-  assert.deepEqual(跳转, { 文件: '/project/Shapes.idr', 行: 4, 列: 6 })
+  assert.deepEqual(跳转, { 文件: '/project/Shapes.idr', 行: 9, 列: 6 })
   结果.push('跨文件跳转到定义')
 
   // 跳转到标准库：打开发行包里的 Prelude 源码，只读。
   const 库跳转 = await 页.evaluate(async () => {
     const { monaco, 编辑器, 模型 } = window.idrisDemo
-    const 主 = 模型.get('Main.idr')
+    const 主 = 模型.get('Holes.idr')
     编辑器.setModel(主)
-    const 行 = 主.getLineContent(12)
-    编辑器.setPosition({ lineNumber: 12, column: 行.indexOf('show') + 2 })
+    const 行 = 主.getLineContent(14)
+    编辑器.setPosition({ lineNumber: 14, column: 行.indexOf('show') + 2 })
     编辑器.trigger('test', 'editor.action.revealDefinition', null)
     for (let 次 = 0; 次 < 100; 次++) {
       if (编辑器.getModel().uri.path.endsWith('Prelude/Show.idr')) break
@@ -111,9 +123,9 @@ try {
   // 编辑出类型错误：诊断更新到出错的行。
   const 错误 = await 页.evaluate(async () => {
     const { monaco, 模型 } = window.idrisDemo
-    const 主 = 模型.get('Main.idr')
-    const 列 = 主.getLineContent(20).indexOf('2') + 1
-    主.pushEditOperations([], [{ range: new monaco.Range(20, 列, 20, 列 + 1), text: '3' }], () => null)
+    const 主 = 模型.get('Holes.idr')
+    const 列 = 主.getLineContent(22).indexOf('2') + 1
+    主.pushEditOperations([], [{ range: new monaco.Range(22, 列, 22, 列 + 1), text: '3' }], () => null)
     for (let 次 = 0; 次 < 300; 次++) {
       const 标记 = monaco.editor.getModelMarkers({ resource: 主.uri })
       const 错 = 标记.filter((m) => m.severity === monaco.MarkerSeverity.Error)
@@ -122,13 +134,13 @@ try {
     }
     return null
   })
-  assert.deepEqual(错误, { 错误行: [21], 洞数: 3 })
+  assert.deepEqual(错误, { 错误行: [23], 洞数: 3 })
   结果.push('编辑后报告类型错误（定义出错的声明不算洞）')
 
   // 语义高亮生效：Idris 给出的绑定变量带斜体样式。
   const 语义 = await 页.evaluate(async () => {
     const { 编辑器, 模型 } = window.idrisDemo
-    编辑器.setModel(模型.get('Main.idr'))
+    编辑器.setModel(模型.get('Holes.idr'))
     for (let 次 = 0; 次 < 100; 次++) {
       const 斜体 = [...document.querySelectorAll('.view-line span span')].filter(
         (元素) => getComputedStyle(元素).fontStyle === 'italic',
@@ -146,7 +158,7 @@ try {
     页.evaluate(
       async ({ 行号, 词, 参数 }) => {
         const { 编辑器, 模型 } = window.idrisDemo
-        const 主 = 模型.get('Main.idr')
+        const 主 = 模型.get('Holes.idr')
         编辑器.setModel(主)
         编辑器.focus()
         // 等上一次编辑引起的检查结束：检查中途到达的诊断会让编辑器重新计算代码操作，
@@ -167,30 +179,31 @@ try {
       },
       { 行号, 词, 参数 },
     )
-  // 先把第 20 行改回来，免得类型错误影响后面的操作。
+  // 先把第 22 行改回来，免得类型错误影响后面的操作。
   await 页.evaluate(() => {
     const { monaco, 模型 } = window.idrisDemo
-    const 主 = 模型.get('Main.idr')
-    const 列 = 主.getLineContent(20).indexOf('3') + 1
-    主.pushEditOperations([], [{ range: new monaco.Range(20, 列, 20, 列 + 1), text: '2' }], () => null)
+    const 主 = 模型.get('Holes.idr')
+    const 列 = 主.getLineContent(22).indexOf('3') + 1
+    主.pushEditOperations([], [{ range: new monaco.Range(22, 列, 22, 列 + 1), text: '2' }], () => null)
   })
-  let 行 = await 应用操作(25, 's =', { kind: 'refactor.rewrite', apply: 'first' })
-  assert.deepEqual(行?.slice(24, 26), [
+  let 行 = await 应用操作(27, 's =', { kind: 'refactor.rewrite', apply: 'first' })
+  assert.deepEqual(行?.slice(26, 29), [
     'describe (Circle dbl) = ?describe_rhs_0',
     'describe (Rect dbl dbl1) = ?describe_rhs_1',
+    'describe (Triangle dbl dbl1 dbl2) = ?describe_rhs_2',
   ])
   结果.push('代码操作：拆分情况')
-  行 = await 应用操作(30, '?pairUp_rhs', { kind: 'quickfix', apply: 'first' })
-  assert.equal(行?.[29], 'pairUp x y = (x, y)')
+  行 = await 应用操作(33, '?pairUp_rhs', { kind: 'quickfix', apply: 'first' })
+  assert.equal(行?.[32], 'pairUp x y = (x, y)')
   结果.push('代码操作：表达式搜索填洞')
-  行 = await 应用操作(33, 'swap', { kind: 'quickfix', apply: 'first' })
-  assert.equal(行?.[33], 'swap x = (snd x, fst x)')
+  行 = await 应用操作(36, 'swap', { kind: 'quickfix', apply: 'first' })
+  assert.equal(行?.[36], 'swap x = (snd x, fst x)')
   结果.push('代码操作：生成定义')
 
   // 补全：在文件末尾输入 "x = joi"，建议列表里有 joinV。
   const 建议 = await 页.evaluate(async () => {
     const { monaco, 编辑器, 模型 } = window.idrisDemo
-    const 主 = 模型.get('Main.idr')
+    const 主 = 模型.get('Holes.idr')
     const 末行 = 主.getLineCount()
     主.pushEditOperations(
       [],
@@ -222,18 +235,56 @@ try {
   结果.push('求值')
 
   // 工作台：关闭有未保存修改的标签页时询问；不保存则恢复成保存的内容。
-  const 主标签 = 页.locator('.tab[data-key="Main.idr"]')
+  const 主标签 = 页.locator('.tab[data-key="Holes.idr"]')
   await 主标签.click()
-  await 页.waitForSelector('.tab.active.modified[data-key="Main.idr"]')
+  await 页.waitForSelector('.tab.active.modified[data-key="Holes.idr"]')
   await 页.keyboard.press('Alt+w')
   await 页.waitForSelector('#dialog[open]')
   await 页.click('#dialog-buttons button[value="discard"]')
-  await 页.waitForSelector('.tab[data-key="Main.idr"]', { state: 'detached' })
+  await 页.waitForSelector('.tab[data-key="Holes.idr"]', { state: 'detached' })
   assert.equal(
-    await 页.evaluate(() => window.idrisDemo.模型.get('Main.idr').getLineContent(20)),
+    await 页.evaluate(() => window.idrisDemo.模型.get('Holes.idr').getLineContent(22)),
     'three : Vect 2 Nat',
   )
   结果.push('关闭未保存的标签页时询问，不保存则恢复')
+
+  // 运行：编译 Main.idr 的 main 并在 Worker 里执行，输出显示在运行面板。
+  await 页.click('#tree .row[data-path="Main.idr"]')
+  await 页.click('.panel-tab[data-view="run"]')
+  await 页.click('#run')
+  await 页.waitForFunction(() => document.getElementById('run-status').textContent.startsWith('运行结束'), null, {
+    timeout: 120000,
+  })
+  assert.equal(await 页.textContent('#run-output'), 'hello, world!\n')
+  结果.push('运行 Main.idr 的 main')
+
+  // 运行出错：缺少 main 时显示 Idris 的错误。
+  await 页.evaluate(() => {
+    const { monaco, 模型 } = window.idrisDemo
+    const 主 = 模型.get('Main.idr')
+    主.pushEditOperations([], [{ range: 主.getFullModelRange(), text: 'module Main\n\nmainX : IO ()\nmainX = pure ()\n' }], () => null)
+  })
+  await 页.click('#run')
+  await 页.waitForFunction(() => document.getElementById('run-status').textContent === '编译失败', null, { timeout: 120000 })
+  assert.match(await 页.textContent('#run-output'), /main/)
+  await 页.evaluate(() => {
+    const { 模型 } = window.idrisDemo
+    const 主 = 模型.get('Main.idr')
+    主.pushEditOperations([], [{ range: 主.getFullModelRange(), text: 'module Main\n\nmain : IO ()\nmain = putStrLn "hello, world!"\n' }], () => null)
+  })
+  结果.push('缺少 main 时运行报错')
+
+  // 面板：Ctrl+J 收起和展开，点已选中的标签页也收起；切回求值。
+  await 页.keyboard.press('Control+j')
+  await 页.waitForSelector('#panel.collapsed')
+  assert.equal(await 页.isVisible('#run-output'), false)
+  await 页.keyboard.press('Control+j')
+  await 页.waitForSelector('#panel:not(.collapsed)')
+  await 页.click('.panel-tab[data-view="run"]')
+  await 页.waitForSelector('#panel.collapsed')
+  await 页.click('.panel-tab[data-view="eval"]')
+  await 页.waitForSelector('#panel:not(.collapsed) #expr')
+  结果.push('面板可以收起和切换')
 
   // 新建文件（目录和模块名由路径决定）、Ctrl+S 保存到浏览器存储。
   await 页.click('#new-file')
@@ -252,7 +303,7 @@ try {
   await 页.click('#tree .row[data-path="Main.idr"]')
   await 页.evaluate(() => {
     const { monaco, 模型 } = window.idrisDemo
-    模型.get('Main.idr').pushEditOperations([], [{ range: new monaco.Range(4, 1, 4, 1), text: 'import Data.Tree\n' }], () => null)
+    模型.get('Main.idr').pushEditOperations([], [{ range: new monaco.Range(2, 1, 2, 1), text: 'import Data.Tree\n' }], () => null)
   })
   await 页.fill('#expr', 'answer + 1')
   await 页.click('#eval button')

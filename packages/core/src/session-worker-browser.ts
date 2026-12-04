@@ -130,7 +130,8 @@ type 浏览器工作线程环境 = {
     })
     应用文件 = 运行时.创建文件应用器(模块.FS)
     需要.forEach((路径, 下标): void => {
-      let 目标 = '/' + 路径
+      // 标准库在 /lib/<包>/，JavaScript 后端的支持文件在数据目录 /lib/support/js/（与 Node 端相同）。
+      let 目标 = 路径.startsWith('support/') ? '/lib/' + 路径 : '/' + 路径
       模块.FS.mkdirTree(目标.slice(0, 目标.lastIndexOf('/')))
       模块.FS.writeFile(目标, 内容[下标] ?? new Uint8Array(0))
     })

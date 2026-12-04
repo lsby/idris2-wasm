@@ -2,7 +2,7 @@
 
 将 Idris 2 官方文件检查流程编译到 WebAssembly，通过 Chez Scheme 的便携字节码运行。Node.js 接口接收 Idris 源文件，返回检查结果和诊断；运行时与标准库随包提供，不需要本机安装 Idris 或 Chez。
 
-在线试用：[lsby.github.io/idris2-wasm](https://lsby.github.io/idris2-wasm/)，一个完全在浏览器里运行的 Idris 编辑器（检查、悬停、跳转、代码操作、补全和求值）。
+在线试用：[lsby.github.io/idris2-wasm](https://lsby.github.io/idris2-wasm/)，一个完全在浏览器里运行的 Idris 编辑器（检查、悬停、跳转、代码操作、补全、求值和运行）。
 
 当前版本使用 Idris 2 **0.8.0**、Chez Scheme **10.4.1** 和 Emscripten **4.0.22**。精确源码提交和产物摘要记录在发行包的 `dist/build-info.json`。
 
@@ -136,6 +136,17 @@ let { value, type } = await session.evaluate('Main.idr', 'joinV [1, 2] [3]')
 ```
 
 表达式不能通过解析或类型检查时 Promise 拒绝，消息来自 Idris。不终止的规约会触发会话的限时，实例被丢弃后自动重启。
+
+#### 编译
+
+与 REPL 的 `:compile` 相同：把模块的 `main` 用 Idris 官方 JavaScript 后端（浏览器 FFI）编译成完整的程序。文件会先重新加载，必须没有错误并定义 `main : IO ()`。库只生成代码，运行由调用方决定；`putStr` 等输出经 `console.log`：
+
+```js
+let javascript = await session.compile('Main.idr')
+new Function('console', javascript)({ log: (text) => output.append(text) })
+```
+
+有错误或缺少 `main` 时 Promise 拒绝，消息来自 Idris。
 `accepted` 遵循 Idris 原有检查行为，包含洞和 `believe_me` 的代码可以通过。需要全函数检查时，在 Idris 源码中使用 `%default total`。
 
 ## 浏览器
@@ -172,6 +183,7 @@ let { diagnostics } = await session.load('Main.idr')
 - 补全：局部变量、可见的全局名字（带类型）、关键字，输入 `.` 时按命名空间补全。
 - 代码操作（快速修复）：光标在子句左侧的变量上时拆分情况；在类型声明的名字上时生成定义或补子句；在洞上时表达式搜索填洞、用构造器细化、提取引理、改写为 case/with 块。客户端支持延迟计算（`codeAction/resolve`）时，列表即时返回，选中后才运行 Idris。
 - 求值：自定义请求 `idris2/evaluate`，参数 `{ textDocument: { uri }, expression }`，返回 `{ value, type }`（纯文本），在该文档所在模块的上下文里规约表达式。
+- 编译：自定义请求 `idris2/compile`，参数 `{ textDocument: { uri } }`，返回 `{ javascript }`：该文档所在模块的 `main` 编译成的浏览器程序。
 - 文件操作：`workspace/didCreateFiles` 记下新文件路径的大小写（有的客户端随后发来小写 URI），`workspace/didDeleteFiles` 把文件从工作区去掉并清空它的诊断，导入它的文件随后重新检查。
 
 ### Node（任何支持 LSP 的编辑器）
@@ -212,7 +224,9 @@ pnpm run build:ts
 pnpm run dev:playground
 ```
 
-演示里可以把鼠标放到依赖模式匹配收窄的变量上看类型，按 F12 跨文件跳转或跳进 Prelude 源码，看洞的目标类型，改出类型错误，按 Ctrl+. 拆分情况、自动填洞或生成定义，输入时的补全，以及在底部求值栏里规约表达式。
+示例项目的入口 `Main.idr` 只有一个 hello world，其他文件各演示一个主题：`Shapes.idr` 用和类型给几种图形建模，`Proofs.idr` 是几个归纳证明和依赖类型的例子，`Holes.idr` 演示编辑器的交互功能——把鼠标放到依赖模式匹配收窄的变量上看类型，按 F12 跨文件跳转或跳进 Prelude 源码，看洞的目标类型，改出类型错误，按 Ctrl+. 拆分情况、自动填洞或生成定义，以及输入时的补全。
+
+底部面板和 VS Code 一样可以收起（Ctrl+J，或点已选中的标签页），有两个视图：**求值**在当前模块里规约表达式；**运行**按约定把 `Main.idr` 的 `main` 编译成 JavaScript，在单独的 Worker 里执行并显示输出，运行中可以停止。暂时没有配置文件，入口固定是 `Main.idr`。
 
 界面仿照 VS Code：左侧资源管理器（新建、重命名、删除文件，路径即模块名），多标签页（未保存的修改显示 ●，关闭时询问是否保存），Ctrl+S 保存、Ctrl+Alt+S 全部保存，文件保存在浏览器的 localStorage 里，下次打开时恢复，标签页和文件树按诊断标红。浏览器不允许网页拦截 Ctrl+W，所以关闭标签页用 Alt+W；关闭或刷新整个页面前会弹出确认框。首次打开时显示运行时的下载进度，下载失败时显示原因和重试按钮。
 

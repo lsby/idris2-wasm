@@ -155,6 +155,20 @@ await assert.rejects(会话.evaluate('Query.idr', ':t double'), /Expected an exp
 await assert.rejects(会话.evaluate('Query.idr', '   '), /Expected an expression/)
 会话结果.push('求值表达式')
 
+// 编译：main 编译成浏览器用的 JavaScript，输出经 console.log；之后的查询照常工作。
+await 会话.setFiles({
+  'Run.idr': 'module Run\n\nmain : IO ()\nmain = do\n  putStr "a"\n  printLn (the Nat 21 * 2)\n',
+})
+let 程序 = await 会话.compile('Run.idr')
+let 运行输出 = ''
+new Function('console', 程序)({ log: (文本: unknown): void => void (运行输出 += String(文本)) })
+assert.equal(运行输出, 'a42\n')
+await assert.rejects(会话.compile('Query.idr'), /Undefined name main/)
+await 会话.setFiles({ 'Run.idr': 'module Run\n\nmain : IO ()\nmain = putStrLn 1\n' })
+await assert.rejects(会话.compile('Run.idr'), /Run.idr has errors/)
+assert.deepEqual((await 会话.evaluate('Query.idr', 'double 2')).value.text, '4')
+会话结果.push('编译 main 为 JavaScript')
+
 let 洞 = await 会话.holes('Query.idr')
 assert.equal(洞.length, 1)
 assert.equal(洞[0]?.name, 'Query.rest')

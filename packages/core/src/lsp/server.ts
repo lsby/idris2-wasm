@@ -55,6 +55,10 @@ export type LanguageServerOptions = {
 export type EvaluateParams = { textDocument: { uri: string }; expression: string }
 /** Result of the `idris2/evaluate` request: the normal form and its type, as plain text. */
 export type EvaluateResult = { value: string; type: string | null }
+/** Parameters of the `idris2/compile` request: the module whose `main` is compiled. */
+export type CompileParams = { textDocument: { uri: string } }
+/** Result of the `idris2/compile` request: a complete JavaScript program for browsers. */
+export type CompileResult = { javascript: string }
 
 /** 语义高亮的图例；顺序即编号。 */
 export const tokenTypes = ['type', 'function', 'enumMember', 'parameter', 'keyword', 'comment', 'namespace']
@@ -678,6 +682,18 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     type: CompletionItemKind.Class,
     constructor: CompletionItemKind.Constructor,
   }
+
+  // 编译（自定义请求）：把文档所在模块的 main 编译成浏览器用的 JavaScript，由客户端决定怎么运行。
+  connection.onRequest('idris2/compile', async (参数: CompileParams): Promise<CompileResult> => {
+    let 相对路径 = 路径(参数.textDocument.uri)
+    if (相对路径 === null || 内容.has(相对路径) === false)
+      throw new ResponseError(ErrorCodes.InvalidParams, 'Unknown document')
+    try {
+      return { javascript: await 会话.compile(相对路径) }
+    } catch (错误) {
+      throw new ResponseError(LSPErrorCodes.RequestFailed, 错误 instanceof Error ? 错误.message : String(错误))
+    }
+  })
 
   // 求值（自定义请求）：在文档所在模块的上下文里规约一个表达式，与 Idris REPL 相同。
   connection.onRequest('idris2/evaluate', async (参数: EvaluateParams): Promise<EvaluateResult> => {

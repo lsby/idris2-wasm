@@ -338,6 +338,27 @@ export class IdrisSession {
   }
 
   /**
+   * Compile `main` of `file` to JavaScript for browsers (Idris's JavaScript backend, like
+   * `:compile` at the REPL): `putStr` and friends write through `console.log`. The file is
+   * reloaded first; it must check without errors and define `main : IO ()`. Running the code is
+   * up to the caller. Rejects with Idris's message on errors.
+   */
+  async compile(file: string): Promise<string> {
+    校验路径(file)
+    return await this.#排队(async (): Promise<string> => {
+      let 结果 = await this.#加载(file)
+      let 错误 = 结果.diagnostics.find((诊断): boolean => 诊断.severity === 'error')
+      if (错误 !== undefined) throw new Error(`${file} has errors: ${错误.message}`)
+      try {
+        return ((await this.#请求(`(:compile ${转义(file)})`)).result as { javascript: string }).javascript
+      } finally {
+        // 代码生成会改动 Idris 的上下文（内联等），之后的查询重新加载。
+        this.#已加载 = null
+      }
+    })
+  }
+
+  /**
    * Names that complete the identifier before the position: local variables of the current
    * declaration first, then visible globals. Uses the last loaded state of `file` without
    * re-checking, so completion keeps working while the file is being edited.
