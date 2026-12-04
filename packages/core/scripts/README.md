@@ -18,6 +18,28 @@ bash scripts/build.sh
 
 输出目录默认为 `dist/`，可以设置 `AXIOM_DIST_DIR` 指向新目录。组装时要求输出目录尚不存在，以免将旧资源和新资源混合。输出中的 `lib/` 包含 Prelude 与 Base 的 TTC，`native/NativeLemma.ttc` 和 `buffer/` 供测试使用。构建日志保存在 `AXIOM_BUILD_ROOT`。
 
+## 快速验证检查器改动（原生解释运行）
+
+修改 `checker/Checker.idr` 后，完整重建要把检查器交叉编译成 `tpb32l` 启动文件，再链接到 Wasm。交叉编译一次需要 3GB 以上内存，耗时也长。只想验证检查器的逻辑（命令的输入输出）时，可以跳过这两步：用原生 Chez 的**解释模式**直接加载 Idris 生成的 `checker.ss`。不做编译，内存占用小，一次修改到看到结果只要几分钟。
+
+前提是已经完整构建过一次，`AXIOM_BUILD_ROOT` 里有原生 Chez、原生 `idris2` 和标准库。源文件放在工作目录里：
+
+```sh
+printf '(1 (:load "P.idr"))\n(2 (:type-at "P.idr" 4 2))\n(3 (:eval "P.idr" "f [1, 2]"))\n' \
+  | bash scripts/native-run.sh serve /path/to/work
+bash scripts/native-run.sh check /path/to/work Main.idr            # 一次性检查
+bash scripts/native-run.sh check /path/to/work Main.idr node out.js # 检查并生成代码
+```
+
+输出与 Wasm 版本相同：`AXIOM_READY`、`AXIOM_RESPONSE {...}`、`AXIOM_DIAGNOSTIC {...}` 和 Idris 的可读输出。请求格式见 `checker/Checker.idr` 开头的协议说明。生成的中间文件在 `$AXIOM_BUILD_ROOT/native-run/`，不影响完整构建用的 `idris-program/`。
+
+与 Wasm 版本的差别：
+
+- 运行的是同一份 Idris 代码，但在原生 Chez 上解释执行，不经过 pb 字节码和 Emscripten。所以它验证的是检查器的逻辑，不能代替 Wasm 上的测试（`pnpm test`、浏览器测试）。FFI、线程、内存限制方面的问题只会在 Wasm 上出现。
+- 解释执行比编译后慢，加载一个模块大约要几秒到十几秒，足够验证功能。
+- 代码生成的输出目录被换成了 `$AXIOM_BUILD_ROOT/native-run/out/`，因为 Wasm 版本写的是虚拟文件系统里的 `/out`。
+- Idris 把 TTC 写在工作目录的 `build/` 里并在下次复用，未改动的模块不会重新检查，也就不会再报它的警告。Wasm 版本的一次性检查每次都从空的虚拟文件系统开始；要得到相同的结果，先删掉 `build/`。
+
 ## 独立缓冲区测试
 
 完整构建已生成 `dist/buffer/`。如果需要重新生成，先设置与主构建相同的 `AXIOM_BUILD_ROOT` 和 `EMSDK`，在仓库根目录执行（arm64 上把命令中的 `ta6le` 换成 `tarm64le`）：
