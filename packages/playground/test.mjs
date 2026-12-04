@@ -28,6 +28,15 @@ try {
   await 页.goto(地址)
   await 页.waitForSelector('#status[data-ready="true"]', { timeout: 120000 })
 
+  // 加载遮罩：显示过下载进度（总量是运行时加标准库，约 40 MB），就绪后隐藏。
+  const 遮罩 = await 页.evaluate(() => ({
+    隐藏: document.getElementById('loading').hidden,
+    总量: document.getElementById('loading-bar').max,
+  }))
+  assert.equal(遮罩.隐藏, true)
+  assert.ok(遮罩.总量 > 30 * 1048576, `progress total ${遮罩.总量}`)
+  结果.push('加载遮罩：显示下载进度，就绪后隐藏')
+
   // 首次检查：Main.idr 没有错误，只有一个洞。
   const 初始 = await 页.evaluate(() => {
     const { monaco, 模型 } = window.idrisDemo
@@ -211,6 +220,75 @@ try {
   await 页.waitForSelector('#eval-output div', { timeout: 60000 })
   assert.equal(await 页.textContent('#eval-output div'), '> joinV [1, 2] [3]\n[1, 2, 3] : Vect 3 Integer')
   结果.push('求值')
+
+  // 工作台：关闭有未保存修改的标签页时询问；不保存则恢复成保存的内容。
+  const 主标签 = 页.locator('.tab[data-key="Main.idr"]')
+  await 主标签.click()
+  await 页.waitForSelector('.tab.active.modified[data-key="Main.idr"]')
+  await 页.keyboard.press('Alt+w')
+  await 页.waitForSelector('#dialog[open]')
+  await 页.click('#dialog-buttons button[value="discard"]')
+  await 页.waitForSelector('.tab[data-key="Main.idr"]', { state: 'detached' })
+  assert.equal(
+    await 页.evaluate(() => window.idrisDemo.模型.get('Main.idr').getLineContent(20)),
+    'three : Vect 2 Nat',
+  )
+  结果.push('关闭未保存的标签页时询问，不保存则恢复')
+
+  // 新建文件（目录和模块名由路径决定）、Ctrl+S 保存到浏览器存储。
+  await 页.click('#new-file')
+  await 页.fill('#dialog-input', 'Data/Tree')
+  await 页.press('#dialog-input', 'Enter')
+  await 页.waitForSelector('.tab.active[data-key="Data/Tree.idr"]')
+  await 页.keyboard.type('export\nanswer : Nat\nanswer = 42\n')
+  await 页.waitForSelector('.tab.active.modified[data-key="Data/Tree.idr"]')
+  await 页.keyboard.press('Control+s')
+  await 页.waitForSelector('.tab.active:not(.modified)[data-key="Data/Tree.idr"]')
+  const 存储 = await 页.evaluate(() => JSON.parse(localStorage.getItem('idris2-wasm-playground')).files['Data/Tree.idr'])
+  assert.equal(存储, 'module Data.Tree\n\nexport\nanswer : Nat\nanswer = 42\n')
+  结果.push('新建文件并保存到浏览器存储')
+
+  // 另一个模块导入新文件：路径大小写正确（Monaco 的 LSP 客户端会把 URI 转成小写）。
+  await 页.click('#tree .row[data-path="Main.idr"]')
+  await 页.evaluate(() => {
+    const { monaco, 模型 } = window.idrisDemo
+    模型.get('Main.idr').pushEditOperations([], [{ range: new monaco.Range(4, 1, 4, 1), text: 'import Data.Tree\n' }], () => null)
+  })
+  await 页.fill('#expr', 'answer + 1')
+  await 页.click('#eval button')
+  await 页.waitForFunction(() => document.querySelector('#eval-output div')?.textContent.startsWith('> answer + 1'), null, {
+    timeout: 60000,
+  })
+  assert.equal(await 页.textContent('#eval-output div'), '> answer + 1\n43 : Nat')
+  结果.push('导入新建的文件')
+
+  // 删除文件：导入它的模块报告找不到模块。
+  await 页.click('#tree .row[data-path="Data/Tree.idr"]', { button: 'right' })
+  await 页.click('#contextmenu button:has-text("删除")')
+  await 页.click('#dialog-buttons button[value="delete"]')
+  await 页.waitForSelector('#tree .row[data-path="Data/Tree.idr"]', { state: 'detached' })
+  const 缺模块 = await 页.evaluate(async () => {
+    const { monaco, 模型 } = window.idrisDemo
+    for (let 次 = 0; 次 < 300; 次++) {
+      const 消息 = monaco.editor.getModelMarkers({ resource: 模型.get('Main.idr').uri }).map((m) => m.message)
+      if (消息.some((项) => 项.includes('Data.Tree'))) return true
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    return false
+  })
+  assert.equal(缺模块, true)
+  结果.push('删除文件后导入它的模块报错')
+
+  // 离开页面前确认。
+  assert.equal(
+    await 页.evaluate(() => {
+      const 事件 = new Event('beforeunload', { cancelable: true })
+      dispatchEvent(事件)
+      return 事件.defaultPrevented
+    }),
+    true,
+  )
+  结果.push('离开页面前确认')
 
   assert.deepEqual(页面错误, [])
   console.log(JSON.stringify({ Monaco演示: 结果 }))

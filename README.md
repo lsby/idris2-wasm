@@ -161,7 +161,7 @@ await session.setFiles({ 'Main.idr': source })
 let { diagnostics } = await session.load('Main.idr')
 ```
 
-页面必须跨源隔离（响应头 `Cross-Origin-Opener-Policy: same-origin` 与 `Cross-Origin-Embedder-Policy: require-corp`），并且以 JavaScript MIME 类型提供 `.cjs` 文件。工作线程启动时按 `dist/build-info.json` 下载标准库。
+页面必须跨源隔离（响应头 `Cross-Origin-Opener-Policy: same-origin` 与 `Cross-Origin-Embedder-Policy: require-corp`），并且以 JavaScript MIME 类型提供 `.cjs` 文件。工作线程启动时按 `dist/build-info.json` 下载 Wasm 运行时和标准库（约 40 MB，最多 6 个请求并行，网络错误时重试）。`getSession({ onDownloadProgress })` 可以拿到下载进度 `{ loaded, total }`（字节）；启动限时 `startupTimeoutMs`（默认 60 秒）在下载期间只要还有数据到达就重新计时，慢速网络不会因为总时长超限而反复重启。页面打开时可以调用 `session.start()` 提前开始下载，失败时它会拒绝并给出原因。
 
 ## 语言服务器（LSP）
 
@@ -172,6 +172,7 @@ let { diagnostics } = await session.load('Main.idr')
 - 补全：局部变量、可见的全局名字（带类型）、关键字，输入 `.` 时按命名空间补全。
 - 代码操作（快速修复）：光标在子句左侧的变量上时拆分情况；在类型声明的名字上时生成定义或补子句；在洞上时表达式搜索填洞、用构造器细化、提取引理、改写为 case/with 块。客户端支持延迟计算（`codeAction/resolve`）时，列表即时返回，选中后才运行 Idris。
 - 求值：自定义请求 `idris2/evaluate`，参数 `{ textDocument: { uri }, expression }`，返回 `{ value, type }`（纯文本），在该文档所在模块的上下文里规约表达式。
+- 文件操作：`workspace/didCreateFiles` 记下新文件路径的大小写（有的客户端随后发来小写 URI），`workspace/didDeleteFiles` 把文件从工作区去掉并清空它的诊断，导入它的文件随后重新检查。
 
 ### Node（任何支持 LSP 的编辑器）
 
@@ -212,6 +213,8 @@ pnpm run dev:playground
 ```
 
 演示里可以把鼠标放到依赖模式匹配收窄的变量上看类型，按 F12 跨文件跳转或跳进 Prelude 源码，看洞的目标类型，改出类型错误，按 Ctrl+. 拆分情况、自动填洞或生成定义，输入时的补全，以及在底部求值栏里规约表达式。
+
+界面仿照 VS Code：左侧资源管理器（新建、重命名、删除文件，路径即模块名），多标签页（未保存的修改显示 ●，关闭时询问是否保存），Ctrl+S 保存、Ctrl+Alt+S 全部保存，文件保存在浏览器的 localStorage 里，下次打开时恢复，标签页和文件树按诊断标红。浏览器不允许网页拦截 Ctrl+W，所以关闭标签页用 Alt+W；关闭或刷新整个页面前会弹出确认框。首次打开时显示运行时的下载进度，下载失败时显示原因和重试按钮。
 
 ## 从源码构建
 

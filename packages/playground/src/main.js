@@ -1,8 +1,11 @@
 import * as monaco from 'monaco-editor'
 import editorWorker from 'monaco-editor/editor/editor.worker?worker'
+import { getSession } from '@lsby/idris2-wasm/browser'
 import { startBrowserLanguageServer } from '@lsby/idris2-wasm/lsp/browser'
 import { idrisLanguage } from './idris-syntax.js'
-import { files } from './project.js'
+import { files as 示例文件 } from './project.js'
+import { 写入项目, 显示菜单, 清除项目, 读取项目, 询问, 输入 } from './workbench.js'
+import './workbench.css'
 
 self.MonacoEnvironment = { getWorker: () => new editorWorker() }
 
@@ -17,19 +20,77 @@ if (globalThis.crossOriginIsolated !== true) {
     await navigator.serviceWorker.ready
     sessionStorage.setItem('coi-reloaded', '1')
     location.reload()
-  } else 状态.textContent = '浏览器不支持跨源隔离，无法运行 Idris'
+  } else {
+    状态.textContent = '浏览器不支持跨源隔离，无法运行 Idris'
+    document.getElementById('loading-title').textContent = '这个浏览器无法运行 Idris'
+    document.getElementById('loading-bar').hidden = true
+    document.getElementById('loading-detail').textContent =
+      '需要跨源隔离（SharedArrayBuffer）。请使用最新版的 Chrome、Edge 或 Firefox，并且不要在无痕模式下打开。'
+  }
   await new Promise(() => {})
 }
 sessionStorage.removeItem('coi-reloaded')
 
+// 项目文件：上次保存在这个浏览器里的内容，没有就用示例项目。
+const 已存项目 = 读取项目()
+const 初始文件 = 已存项目?.files ?? 示例文件
+
 // 构建产物把运行资源放在 idris2-wasm/ 下；开发时用包里的 dist/。
 const 发行目录 = import.meta.env.DEV ? {} : { distUrl: new URL('idris2-wasm/', document.baseURI).href }
+
+// 启动与加载遮罩 ----------------------------------------------------------
 
 // 语言服务器在本页面线程，Idris 在它自己的 Web Worker 里；编辑器用 Monaco 内置的 LSP 客户端，
 // 两端通过 MessageChannel 说标准 LSP。浏览器里没有磁盘，项目文件通过 files 交给服务器。
 const 服务器通道 = new MessageChannel()
 const 客户端通道 = new MessageChannel()
-startBrowserLanguageServer(服务器通道.port1, { rootUri: 根, files, ...发行目录 })
+// 首次打开要下载约 40 MB 的运行时和标准库。页面一打开就开始下载，遮罩显示进度；
+// 失败时显示原因和重试按钮，准备好之后才露出编辑器。
+const 遮罩 = {
+  根: document.getElementById('loading'),
+  标题: document.getElementById('loading-title'),
+  进度: document.getElementById('loading-bar'),
+  说明: document.getElementById('loading-detail'),
+  错误: document.getElementById('loading-error'),
+  重试: document.getElementById('loading-retry'),
+}
+let 已就绪 = false
+let 已失败 = false
+const 兆 = (字节) => (字节 / 1048576).toFixed(1)
+startBrowserLanguageServer(服务器通道.port1, {
+  rootUri: 根,
+  files: 初始文件,
+  ...发行目录,
+  onDownloadProgress: ({ loaded, total }) => {
+    if (已失败) return
+    遮罩.进度.max = total
+    遮罩.进度.value = loaded
+    遮罩.标题.textContent = loaded < total ? `正在下载 Idris：${兆(loaded)} / ${兆(total)} MB` : '正在启动 Idris…'
+  },
+})
+function 显示启动失败(消息) {
+  if (已就绪 || 已失败) return
+  已失败 = true
+  // 只显示第一行（不含调用栈），完整信息在控制台。
+  消息 = 消息.split('\n')[0]
+  遮罩.标题.textContent = 'Idris 启动失败'
+  遮罩.进度.hidden = true
+  遮罩.说明.hidden = true
+  遮罩.错误.textContent = `${消息}\n请检查网络连接后重试；已下载完的文件会从浏览器缓存读取。`
+  遮罩.错误.hidden = false
+  遮罩.重试.hidden = false
+}
+遮罩.重试.addEventListener('click', () => 离开并刷新())
+getSession()
+  .start()
+  .then(() => {
+    if (已失败) return
+    遮罩.标题.textContent = '正在加载标准库并检查…'
+    遮罩.进度.removeAttribute('value')
+  })
+  .catch((错误) => 显示启动失败(错误 instanceof Error ? 错误.message : String(错误)))
+
+// 与语言服务器之间的转发 --------------------------------------------------
 
 // 中间转发一层：跳转到标准库定义时，目标是发行包里的源码 URL。Monaco 的 LSP 客户端只接受
 // 已有模型的目标，所以在把结果交给客户端之前先取回源码、建好只读模型。按顺序转发。
@@ -44,7 +105,17 @@ function 请求服务器(method, params) {
     服务器通道.port2.postMessage({ jsonrpc: '2.0', id, method, params })
   })
 }
+function 通知服务器(method, params) {
+  服务器通道.port2.postMessage({ jsonrpc: '2.0', method, params })
+}
 服务器通道.port2.onmessage = (事件) => {
+  // 服务器的错误日志（例如 Idris 启动失败）显示出来，不只在控制台里。
+  if (事件.data?.method === 'window/logMessage' && 事件.data.params?.type === 1) {
+    console.error(事件.data.params.message)
+    const 首行 = 事件.data.params.message.split('\n')[0]
+    if (已就绪) 状态.textContent = `Idris 出错：${首行}`
+    else 显示启动失败(首行)
+  }
   const 回复 = 待回复.get(事件.data?.id)
   if (回复) {
     待回复.delete(事件.data.id)
@@ -75,6 +146,8 @@ async function 准备库文件(消息) {
   }
 }
 
+// 编辑器 ------------------------------------------------------------------
+
 monaco.languages.register({ id: 'idris', extensions: ['.idr'] })
 monaco.languages.setMonarchTokensProvider('idris', idrisLanguage)
 monaco.editor.defineTheme('idris-dark', {
@@ -92,12 +165,25 @@ monaco.editor.defineTheme('idris-dark', {
   colors: {},
 })
 
+/** 项目文件：路径 → 模型。保存过的内容另存一份，用来判断是否有未保存的修改。 */
 const 模型 = new Map()
-for (const [路径, 文本] of Object.entries(files))
-  模型.set(路径, monaco.editor.createModel(文本, 'idris', monaco.Uri.parse(根 + 路径)))
+const 已保存 = new Map()
+function 创建文件模型(路径, 文本, 新建 = false) {
+  // 新文件先告诉服务器路径的原始大小写：Monaco 的 LSP 客户端随后发来的 URI 是小写的。
+  if (新建) 通知服务器('workspace/didCreateFiles', { files: [{ uri: 根 + 路径 }] })
+  const 模 = monaco.editor.createModel(文本, 'idris', monaco.Uri.parse(根 + 路径))
+  模.onDidChangeContent(() => {
+    if (已就绪) 状态.textContent = '检查中…'
+    安排渲染()
+  })
+  模型.set(路径, 模)
+  已保存.set(路径, 文本)
+  return 模
+}
+for (const 路径 of [...Object.keys(初始文件)].sort()) 创建文件模型(路径, 初始文件[路径])
 
 const 编辑器 = monaco.editor.create(document.getElementById('editor'), {
-  model: 模型.get('Main.idr'),
+  model: null,
   theme: 'idris-dark',
   automaticLayout: true,
   fontSize: 14,
@@ -105,48 +191,455 @@ const 编辑器 = monaco.editor.create(document.getElementById('editor'), {
   'semanticHighlighting.enabled': true,
 })
 
-// 文件标签页；跨文件跳转到定义时切换到对应文件。
-const 标签栏 = document.getElementById('tabs')
-function 显示(路径) {
-  编辑器.setModel(模型.get(路径))
-  for (const 按钮 of 标签栏.children) 按钮.classList.toggle('active', 按钮.dataset.path === 路径)
+// 标签页 ------------------------------------------------------------------
+
+// 标签页的键：项目文件是相对路径，标准库源码是它的 URL。
+let 标签 = []
+let 当前 = null
+const 视图状态 = new Map()
+const 是项目文件 = (键) => 模型.has(键)
+const 键的模型 = (键) => 模型.get(键) ?? 查找模型(键)
+function 模型的键(模) {
+  if (!模) return null
+  for (const [路径, 项] of 模型) if (项 === 模) return 路径
+  return 模.uri.toString(true)
+}
+const 已修改 = (路径) => 模型.has(路径) && 模型.get(路径).getValue() !== 已保存.get(路径)
+
+function 打开(键) {
+  const 模 = 键的模型(键)
+  if (!模) return
+  if (当前 !== null && 键的模型(当前) === 编辑器.getModel()) 视图状态.set(当前, 编辑器.saveViewState())
+  编辑器.setModel(模)
+  const 状态记录 = 视图状态.get(键)
+  if (状态记录) 编辑器.restoreViewState(状态记录)
 }
 
-// 不管通过什么途径切换模型（标签页、跳转、后退），库文件只读，项目文件可编辑。
+// 不管通过什么途径切换模型（标签页、文件树、跳转、后退），都同步标签页；库文件只读。
 编辑器.onDidChangeModel(() => {
-  编辑器.updateOptions({ readOnly: ![...模型.values()].includes(编辑器.getModel()) })
+  const 模 = 编辑器.getModel()
+  const 键 = 模型的键(模)
+  if (键 !== null && !标签.includes(键)) {
+    // 新标签页放在当前标签页右边。
+    const 位置 = 当前 === null ? -1 : 标签.indexOf(当前)
+    标签.splice(位置 + 1, 0, 键)
+  }
+  当前 = 键
+  编辑器.updateOptions({ readOnly: 键 !== null && !是项目文件(键) })
+  安排渲染()
 })
 
-// 标准库源码以只读标签页打开，标签名是模块路径。
-function 显示库文件(库模型) {
-  const 名称 = 库模型.uri.path.replace(/^.*\/src\/[^/]+\//, '')
-  let 按钮 = [...标签栏.children].find((b) => b.dataset.library === 库模型.uri.toString())
-  if (!按钮) {
-    按钮 = document.createElement('button')
-    按钮.textContent = 名称 + ' (只读)'
-    按钮.dataset.library = 库模型.uri.toString()
-    按钮.onclick = () => 显示库文件(库模型)
-    标签栏.append(按钮)
+async function 关闭(键) {
+  if (是项目文件(键) && 已修改(键)) {
+    const 名称 = 键.split('/').pop()
+    const 选择 = await 询问(`是否要保存对“${名称}”的更改？\n如果不保存，你的更改将丢失。`, [
+      { value: 'save', label: '保存', primary: true },
+      { value: 'discard', label: '不保存' },
+      { value: 'cancel', label: '取消' },
+    ])
+    if (选择 === 'cancel') return false
+    if (选择 === 'save') 保存(键)
+    else 模型.get(键).setValue(已保存.get(键))
   }
-  编辑器.setModel(库模型)
-  for (const b of 标签栏.children) b.classList.toggle('active', b === 按钮)
+  const 位置 = 标签.indexOf(键)
+  if (位置 < 0) return true
+  标签.splice(位置, 1)
+  视图状态.delete(键)
+  if (当前 === 键) {
+    const 下一个 = 标签[Math.min(位置, 标签.length - 1)]
+    当前 = null
+    if (下一个 === undefined) 编辑器.setModel(null)
+    else 打开(下一个)
+  }
+  安排渲染()
+  return true
 }
-for (const 路径 of 模型.keys()) {
-  const 按钮 = document.createElement('button')
-  按钮.textContent = 路径
-  按钮.dataset.path = 路径
-  按钮.onclick = () => 显示(路径)
-  标签栏.append(按钮)
+
+// 保存与持久化 ------------------------------------------------------------
+
+function 持久化() {
+  const 成功 = 写入项目({
+    files: Object.fromEntries(已保存),
+    open: 标签.filter(是项目文件),
+    active: 当前 !== null && 是项目文件(当前) ? 当前 : null,
+  })
+  if (!成功) 状态.textContent = '无法写入浏览器存储，文件没有保存'
+  return 成功
 }
-显示('Main.idr')
+function 保存(路径) {
+  if (!模型.has(路径)) return
+  已保存.set(路径, 模型.get(路径).getValue())
+  持久化()
+  安排渲染()
+}
+function 全部保存() {
+  for (const 路径 of 模型.keys()) 已保存.set(路径, 模型.get(路径).getValue())
+  持久化()
+  安排渲染()
+}
+
+// 关闭或刷新页面前确认，避免习惯性按下 Ctrl+W 后丢失页面。
+let 允许离开 = false
+addEventListener('beforeunload', (事件) => {
+  if (允许离开) return
+  事件.preventDefault()
+  事件.returnValue = ''
+})
+function 离开并刷新() {
+  允许离开 = true
+  location.reload()
+}
+
+// 快捷键：Ctrl+S 保存，Ctrl+Alt+S 全部保存，Alt+W（浏览器允许时也包括 Ctrl+W）关闭标签页。
+addEventListener(
+  'keydown',
+  (事件) => {
+    const 主键 = 事件.ctrlKey || 事件.metaKey
+    const 键 = 事件.key.toLowerCase()
+    if (主键 && 键 === 's') {
+      事件.preventDefault()
+      if (事件.altKey) 全部保存()
+      else if (当前 !== null) 保存(当前)
+    } else if ((事件.altKey && !主键 && 键 === 'w') || (主键 && !事件.altKey && 键 === 'w')) {
+      事件.preventDefault()
+      if (当前 !== null) void 关闭(当前)
+    }
+  },
+  true,
+)
+
+// 文件操作 ----------------------------------------------------------------
+
+const 模块段 = /^[A-Z][A-Za-z0-9_']*$/
+function 规范路径(文本) {
+  let 路径 = 文本.trim().replace(/\\/g, '/').replace(/^\/+/, '')
+  if (路径 !== '' && !路径.endsWith('.idr')) 路径 += '.idr'
+  return 路径
+}
+function 校验路径(原路径) {
+  return (文本) => {
+    const 路径 = 规范路径(文本)
+    if (路径 === '') return '请输入文件名'
+    const 段 = 路径.slice(0, -4).split('/')
+    if (段.some((项) => !模块段.test(项)))
+      return '每一段都必须是 Idris 模块名：大写字母开头，只含字母、数字、_ 和 \'（例如 Data/Tree.idr）'
+    const 重复 = [...模型.keys()].find((已有) => 已有.toLowerCase() === 路径.toLowerCase())
+    if (重复 !== undefined && 重复 !== 原路径) return `已经有文件 ${重复}`
+    return null
+  }
+}
+const 模块名 = (路径) => 路径.slice(0, -4).split('/').join('.')
+
+async function 新建文件(目录 = '') {
+  const 初始 = 目录 + 'Untitled.idr'
+  const 结果 = await 输入('新文件的路径（相对项目根目录，路径就是模块名）', 初始, 校验路径(null), {
+    selectStart: 目录.length,
+    selectEnd: 初始.length - 4,
+  })
+  if (结果 === null) return
+  const 路径 = 规范路径(结果)
+  创建文件模型(路径, `module ${模块名(路径)}\n\n`, true)
+  持久化()
+  打开(路径)
+  编辑器.setPosition({ lineNumber: 3, column: 1 })
+  编辑器.focus()
+}
+
+async function 重命名(旧路径) {
+  const 名称起点 = 旧路径.lastIndexOf('/') + 1
+  const 结果 = await 输入('新的路径', 旧路径, 校验路径(旧路径), {
+    selectStart: 名称起点,
+    selectEnd: 旧路径.length - 4,
+  })
+  if (结果 === null) return
+  const 新路径 = 规范路径(结果)
+  if (新路径 === 旧路径) return
+  // 模块名跟着路径走：首行的 module 声明是旧名字时一起改掉。
+  const 改模块名 = (文本) =>
+    文本.replace(new RegExp(`^(\\s*module\\s+)${模块名(旧路径).replace(/\./g, '\\.')}(?=\\s|$)`, 'm'), `$1${模块名(新路径)}`)
+  const 旧模型 = 模型.get(旧路径)
+  const 内容 = 改模块名(旧模型.getValue())
+  const 保存内容 = 改模块名(已保存.get(旧路径))
+  const 是当前 = 当前 === 旧路径
+  const 位置 = 标签.indexOf(旧路径)
+  移除文件(旧路径)
+  创建文件模型(新路径, 保存内容, true)
+  if (内容 !== 保存内容) 模型.get(新路径).setValue(内容)
+  if (位置 >= 0) 标签.splice(位置, 0, 新路径)
+  持久化()
+  if (是当前) 打开(新路径)
+  安排渲染()
+}
+
+async function 删除(路径) {
+  const 选择 = await 询问(`确定要删除“${路径}”吗？\n删除后无法恢复。`, [
+    { value: 'delete', label: '删除', primary: true },
+    { value: 'cancel', label: '取消' },
+  ])
+  if (选择 !== 'delete') return
+  移除文件(路径)
+  持久化()
+  安排渲染()
+}
+
+// 从项目里去掉文件：关掉标签页、通知语言服务器（导入它的文件会重新检查）、释放模型。
+function 移除文件(路径) {
+  const 模 = 模型.get(路径)
+  const 位置 = 标签.indexOf(路径)
+  if (位置 >= 0) {
+    标签.splice(位置, 1)
+    if (当前 === 路径) {
+      当前 = null
+      const 下一个 = 标签[Math.min(位置, 标签.length - 1)]
+      if (下一个 === undefined) 编辑器.setModel(null)
+      else 打开(下一个)
+    }
+  }
+  视图状态.delete(路径)
+  模型.delete(路径)
+  已保存.delete(路径)
+  通知服务器('workspace/didDeleteFiles', { files: [{ uri: 模.uri.toString(true) }] })
+  模.dispose()
+}
+
+document.getElementById('new-file').onclick = () => void 新建文件()
+document.getElementById('save-all').onclick = () => 全部保存()
+document.getElementById('reset-project').onclick = async () => {
+  const 选择 = await 询问('恢复示例项目会丢弃现在的所有文件和修改，并重新加载页面。', [
+    { value: 'reset', label: '恢复示例', primary: true },
+    { value: 'cancel', label: '取消' },
+  ])
+  if (选择 !== 'reset') return
+  清除项目()
+  离开并刷新()
+}
+
+// 渲染：文件树、标签栏、路径导航、状态栏 ----------------------------------
+
+const 文件树 = document.getElementById('tree')
+const 标签栏 = document.getElementById('tabs')
+const 路径导航 = document.getElementById('breadcrumbs')
+const 水印 = document.getElementById('watermark')
+const 问题 = document.getElementById('problems')
+const 光标 = document.getElementById('cursor')
+const 折叠的目录 = new Set()
+
+let 已安排 = false
+function 安排渲染() {
+  if (已安排) return
+  已安排 = true
+  requestAnimationFrame(() => {
+    已安排 = false
+    渲染()
+  })
+}
+
+function 诊断统计(模) {
+  const 标记 = monaco.editor.getModelMarkers({ resource: 模.uri })
+  const 错误 = 标记.filter((m) => m.severity === monaco.MarkerSeverity.Error).length
+  const 警告 = 标记.filter((m) => m.severity === monaco.MarkerSeverity.Warning).length
+  return { 错误, 警告, 洞: 标记.length - 错误 - 警告 }
+}
+
+function 元素(标签名, 类名, 文本) {
+  const 节点 = document.createElement(标签名)
+  if (类名) 节点.className = 类名
+  if (文本 !== undefined) 节点.textContent = 文本
+  return 节点
+}
+
+function 渲染文件树() {
+  // 由路径推出目录结构：目录在前，各自按名字排序。
+  const 树 = { 目录: new Map(), 文件: [] }
+  for (const 路径 of 模型.keys()) {
+    const 段 = 路径.split('/')
+    let 节点 = 树
+    段.slice(0, -1).forEach((名) => {
+      if (!节点.目录.has(名)) 节点.目录.set(名, { 目录: new Map(), 文件: [] })
+      节点 = 节点.目录.get(名)
+    })
+    节点.文件.push(路径)
+  }
+  const 行列表 = []
+  const 展开 = (节点, 前缀, 深度) => {
+    for (const [名, 子] of [...节点.目录].sort(([甲], [乙]) => 甲.localeCompare(乙))) {
+      const 目录 = 前缀 + 名 + '/'
+      const 折叠 = 折叠的目录.has(目录)
+      const 行 = 元素('div', 'row')
+      行.style.paddingLeft = 8 + 深度 * 12 + 'px'
+      行.setAttribute('role', 'treeitem')
+      行.setAttribute('aria-expanded', String(!折叠))
+      行.append(元素('span', 'twistie', 折叠 ? '▸' : '▾'), 元素('span', 'name', 名))
+      行.onclick = () => {
+        if (折叠) 折叠的目录.delete(目录)
+        else 折叠的目录.add(目录)
+        渲染()
+      }
+      行.oncontextmenu = (事件) => 显示菜单(事件, [{ label: '新建文件…', run: () => void 新建文件(目录) }])
+      行列表.push(行)
+      if (!折叠) 展开(子, 目录, 深度 + 1)
+    }
+    for (const 路径 of [...节点.文件].sort()) {
+      const 统计 = 诊断统计(模型.get(路径))
+      const 修改 = 已修改(路径)
+      const 行 = 元素('div', 'row')
+      行.style.paddingLeft = 8 + 深度 * 12 + 16 + 'px'
+      行.setAttribute('role', 'treeitem')
+      行.dataset.path = 路径
+      行.title = 路径
+      if (路径 === 当前) 行.classList.add('active')
+      if (统计.错误 > 0) 行.classList.add('error')
+      else if (统计.警告 > 0) 行.classList.add('warning')
+      else if (修改) 行.classList.add('modified')
+      行.append(元素('span', 'icon idris', 'λ'), 元素('span', 'name', 路径.split('/').pop()))
+      if (修改) 行.append(元素('span', 'dot', '●'))
+      const 数量 = 统计.错误 || 统计.警告
+      if (数量 > 0) 行.append(元素('span', 'badge', String(数量)))
+      行.onclick = () => 打开(路径)
+      行.oncontextmenu = (事件) =>
+        显示菜单(事件, [
+          { label: '打开', run: () => 打开(路径) },
+          'separator',
+          { label: '新建文件…', run: () => void 新建文件(路径.slice(0, 路径.lastIndexOf('/') + 1)) },
+          { label: '重命名…', run: () => void 重命名(路径) },
+          { label: '删除', run: () => void 删除(路径) },
+        ])
+      行列表.push(行)
+    }
+  }
+  展开(树, '', 0)
+  文件树.replaceChildren(...行列表)
+}
+文件树.oncontextmenu = (事件) => {
+  if (事件.target === 文件树) 显示菜单(事件, [{ label: '新建文件…', run: () => void 新建文件() }])
+}
+
+function 标签名称(键) {
+  if (是项目文件(键)) {
+    const 名称 = 键.split('/').pop()
+    // 同名文件在不同目录时显示目录，和 VS Code 一样。
+    const 同名 = 标签.filter((其他) => 是项目文件(其他) && 其他.split('/').pop() === 名称).length > 1
+    return { 名称, 说明: 同名 ? 键.slice(0, 键.lastIndexOf('/')) || '/' : '' }
+  }
+  const 路径 = new URL(键).pathname.replace(/^.*\/src\//, '')
+  return { 名称: 路径.split('/').pop(), 说明: 路径.slice(0, 路径.lastIndexOf('/')) }
+}
+
+function 渲染标签栏() {
+  标签栏.replaceChildren(
+    ...标签.map((键) => {
+      const 项目 = 是项目文件(键)
+      const { 名称, 说明 } = 标签名称(键)
+      const 标签页 = 元素('div', 'tab')
+      标签页.setAttribute('role', 'tab')
+      标签页.setAttribute('aria-selected', String(键 === 当前))
+      标签页.dataset.key = 键
+      标签页.title = 项目 ? 键 : `${键}（只读）`
+      if (键 === 当前) 标签页.classList.add('active')
+      if (项目) {
+        const 统计 = 诊断统计(模型.get(键))
+        if (统计.错误 > 0) 标签页.classList.add('error')
+        else if (统计.警告 > 0) 标签页.classList.add('warning')
+        if (已修改(键)) 标签页.classList.add('modified')
+      }
+      标签页.append(元素('span', 项目 ? 'icon' : 'icon library', 项目 ? 'λ' : '🔒'), 元素('span', 'label', 名称))
+      if (说明) 标签页.append(元素('span', 'description', 说明))
+      const 关闭按钮 = 元素('button', 'close')
+      关闭按钮.title = '关闭 (Alt+W)'
+      关闭按钮.setAttribute('aria-label', '关闭')
+      关闭按钮.onclick = (事件) => {
+        事件.stopPropagation()
+        void 关闭(键)
+      }
+      标签页.append(关闭按钮)
+      标签页.onclick = () => 打开(键)
+      // 中键关闭。
+      标签页.onauxclick = (事件) => {
+        if (事件.button === 1) void 关闭(键)
+      }
+      标签页.onmousedown = (事件) => {
+        if (事件.button === 1) 事件.preventDefault()
+      }
+      标签页.oncontextmenu = (事件) =>
+        显示菜单(事件, [
+          { label: '关闭', run: () => void 关闭(键) },
+          { label: '关闭其他', run: () => void 关闭多个(标签.filter((其他) => 其他 !== 键)) },
+          { label: '全部关闭', run: () => void 关闭多个([...标签]) },
+          ...(项目 ? ['separator', { label: '保存', run: () => 保存(键) }] : []),
+        ])
+      return 标签页
+    }),
+  )
+  标签栏.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+async function 关闭多个(键列表) {
+  for (const 键 of 键列表) if (!(await 关闭(键))) return
+}
+
+function 渲染路径导航() {
+  路径导航.replaceChildren()
+  if (当前 === null) return
+  const 段 = 是项目文件(当前)
+    ? ['project', ...当前.split('/')]
+    : new URL(当前).pathname.replace(/^.*\/src\//, '').split('/')
+  段.forEach((名, 序号) => {
+    if (序号 > 0) 路径导航.append(元素('span', 'sep', '›'))
+    路径导航.append(元素('span', '', 名))
+  })
+  if (!是项目文件(当前)) 路径导航.append(元素('span', 'readonly', '只读'))
+}
+
+function 渲染状态栏() {
+  let 错误 = 0
+  let 警告 = 0
+  let 洞 = 0
+  for (const 模 of 模型.values()) {
+    const 统计 = 诊断统计(模)
+    错误 += 统计.错误
+    警告 += 统计.警告
+    洞 += 统计.洞
+  }
+  问题.textContent = `⊗ ${错误}  ⚠ ${警告}  ? ${洞} 个洞`
+  const 位置 = 编辑器.getModel() ? 编辑器.getPosition() : null
+  光标.textContent = 位置 ? `行 ${位置.lineNumber}，列 ${位置.column}` : ''
+}
+
+function 渲染() {
+  渲染文件树()
+  渲染标签栏()
+  渲染路径导航()
+  渲染状态栏()
+  水印.hidden = 编辑器.getModel() !== null
+  持久化标签()
+}
+
+// 打开的标签页和当前文件也记下来，下次打开时恢复（只写这部分，不改保存的文件内容）。
+let 上次布局 = ''
+function 持久化标签() {
+  const 布局 = JSON.stringify([标签.filter(是项目文件), 当前])
+  if (布局 === 上次布局) return
+  上次布局 = 布局
+  持久化()
+}
+
+编辑器.onDidChangeCursorPosition(() => 渲染状态栏())
+
+// 诊断更新：文件树、标签页和状态栏跟着变；第一次更新说明检查已经完成，收起加载遮罩。
+monaco.editor.onDidChangeMarkers(() => {
+  状态.textContent = '已检查'
+  状态.dataset.ready = 'true'
+  已就绪 = true
+  遮罩.根.hidden = true
+  安排渲染()
+})
+
 monaco.editor.registerEditorOpener({
   openCodeEditor(_来源, 资源, 选区) {
     // LSP 客户端会把 URI 转成小写，这里按不区分大小写查找。
     const 路径 = [...模型.keys()].find((p) => (根 + p).toLowerCase() === 资源.toString(true).toLowerCase())
     const 库模型 = 路径 ? undefined : 查找模型(资源.toString(true))
     if (!路径 && !库模型) return false
-    if (路径) 显示(路径)
-    else 显示库文件(库模型)
+    打开(路径 ?? 库模型.uri.toString(true))
     if (选区) {
       const 范围 =
         'startLineNumber' in 选区 ? 选区 : new monaco.Range(选区.lineNumber, 选区.column, 选区.lineNumber, 选区.column)
@@ -157,38 +650,35 @@ monaco.editor.registerEditorOpener({
   },
 })
 
-// 状态栏：每次诊断更新后显示当前文件的错误和洞数量。
-let 更新次数 = 0
-monaco.editor.onDidChangeMarkers(() => {
-  const 标记 = monaco.editor.getModelMarkers({ resource: 编辑器.getModel().uri })
-  const 错误 = 标记.filter((m) => m.severity === monaco.MarkerSeverity.Error).length
-  更新次数 += 1
-  状态.textContent = `${错误} 个错误，${标记.length - 错误} 个洞 · 诊断更新 ${更新次数} 次`
-  状态.dataset.ready = 'true'
-})
-for (const 模 of 模型.values()) 模.onDidChangeContent(() => (状态.textContent = '检查中…'))
+// 恢复上次打开的标签页；第一次打开时显示 Main.idr。
+for (const 路径 of 已存项目?.open ?? []) if (模型.has(路径)) 标签.push(路径)
+const 起始 = [已存项目?.active, 标签[0], 'Main.idr', [...模型.keys()][0]].find((路径) => 路径 && 模型.has(路径))
+if (起始 !== undefined) 打开(起始)
+渲染()
 状态.textContent = '加载标准库并检查…'
 
-// 求值栏：idris2/evaluate 请求，在当前项目文件的上下文里规约表达式（与 Idris REPL 相同）。
+// 求值面板：idris2/evaluate 请求，在当前项目文件的上下文里规约表达式（与 Idris REPL 相同）。
 const 求值输出 = document.getElementById('eval-output')
 document.getElementById('eval').addEventListener('submit', async (事件) => {
   事件.preventDefault()
-  const 输入 = document.getElementById('expr')
-  const 表达式 = 输入.value.trim()
+  const 输入框 = document.getElementById('expr')
+  const 表达式 = 输入框.value.trim()
   if (表达式 === '') return
-  const 当前 = 编辑器.getModel()
-  const 文件 = [...模型.values()].includes(当前) ? 当前 : 模型.get('Main.idr')
-  const 回复 = await 请求服务器('idris2/evaluate', { textDocument: { uri: 文件.uri.toString(true) }, expression: 表达式 })
-  const 行 = document.createElement('div')
-  const 输入行 = document.createElement('span')
-  输入行.className = 'expr'
-  输入行.textContent = `> ${表达式}\n`
-  const 结果行 = document.createElement('span')
-  if (回复.error) {
+  const 文件 = (当前 !== null && 模型.get(当前)) || 模型.get('Main.idr') || [...模型.values()][0]
+  const 行 = 元素('div')
+  const 输入行 = 元素('span', 'expr', `> ${表达式}\n`)
+  const 结果行 = 元素('span')
+  if (文件 === undefined) {
     结果行.className = 'error'
-    结果行.textContent = 回复.error.message
+    结果行.textContent = '项目里没有文件'
   } else {
-    结果行.textContent = 回复.result.type === null ? 回复.result.value : `${回复.result.value} : ${回复.result.type}`
+    const 回复 = await 请求服务器('idris2/evaluate', { textDocument: { uri: 文件.uri.toString(true) }, expression: 表达式 })
+    if (回复.error) {
+      结果行.className = 'error'
+      结果行.textContent = 回复.error.message
+    } else {
+      结果行.textContent = 回复.result.type === null ? 回复.result.value : `${回复.result.value} : ${回复.result.type}`
+    }
   }
   行.append(输入行, 结果行)
   求值输出.prepend(行)
