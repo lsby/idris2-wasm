@@ -109,9 +109,13 @@ const 编辑器 = monaco.editor.create(document.getElementById('editor'), {
 const 标签栏 = document.getElementById('tabs')
 function 显示(路径) {
   编辑器.setModel(模型.get(路径))
-  编辑器.updateOptions({ readOnly: false })
   for (const 按钮 of 标签栏.children) 按钮.classList.toggle('active', 按钮.dataset.path === 路径)
 }
+
+// 不管通过什么途径切换模型（标签页、跳转、后退），库文件只读，项目文件可编辑。
+编辑器.onDidChangeModel(() => {
+  编辑器.updateOptions({ readOnly: ![...模型.values()].includes(编辑器.getModel()) })
+})
 
 // 标准库源码以只读标签页打开，标签名是模块路径。
 function 显示库文件(库模型) {
@@ -125,7 +129,6 @@ function 显示库文件(库模型) {
     标签栏.append(按钮)
   }
   编辑器.setModel(库模型)
-  编辑器.updateOptions({ readOnly: true })
   for (const b of 标签栏.children) b.classList.toggle('active', b === 按钮)
 }
 for (const 路径 of 模型.keys()) {
