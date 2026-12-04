@@ -244,7 +244,7 @@ try {
   await 页.waitForSelector('.tab.active.modified[data-key="Data/Tree.idr"]')
   await 页.keyboard.press('Control+s')
   await 页.waitForSelector('.tab.active:not(.modified)[data-key="Data/Tree.idr"]')
-  const 存储 = await 页.evaluate(() => JSON.parse(localStorage.getItem('idris2-wasm-playground')).files['Data/Tree.idr'])
+  const 存储 = await 页.evaluate(() => JSON.parse(localStorage.getItem('idris2-wasm-playground:main')).files['Data/Tree.idr'])
   assert.equal(存储, 'module Data.Tree\n\nexport\nanswer : Nat\nanswer = 42\n')
   结果.push('新建文件并保存到浏览器存储')
 

@@ -103,12 +103,13 @@ addEventListener('keydown', (事件) => {
 
 // 本地存储 ----------------------------------------------------------------
 
-const 存储键 = 'idris2-wasm-playground'
+// main 和 dev 两个版本部署在同一个域名下，按版本分开存。
+const 存储键 = (通道) => `idris2-wasm-playground:${通道}`
 
 /** 读取保存的项目：{ files, open, active }；没有或损坏时返回 null。 */
-export function 读取项目() {
+export function 读取项目(通道) {
   try {
-    const 数据 = JSON.parse(localStorage.getItem(存储键) ?? 'null')
+    const 数据 = JSON.parse(localStorage.getItem(存储键(通道)) ?? 'null')
     if (数据 === null || typeof 数据.files !== 'object' || 数据.files === null) return null
     const files = Object.fromEntries(Object.entries(数据.files).filter(([, 文本]) => typeof 文本 === 'string'))
     if (Object.keys(files).length === 0) return null
@@ -122,15 +123,15 @@ export function 读取项目() {
   }
 }
 
-export function 写入项目(项目) {
+export function 写入项目(通道, 项目) {
   try {
-    localStorage.setItem(存储键, JSON.stringify(项目))
+    localStorage.setItem(存储键(通道), JSON.stringify(项目))
     return true
   } catch {
     return false
   }
 }
 
-export function 清除项目() {
-  localStorage.removeItem(存储键)
+export function 清除项目(通道) {
+  localStorage.removeItem(存储键(通道))
 }

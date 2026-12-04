@@ -204,7 +204,7 @@ startBrowserLanguageServer(channel.port1, { rootUri: 'file:///project/', files: 
 
 ### 游乐场（Monaco）
 
-[packages/playground](https://github.com/lsby/idris2-wasm/tree/main/packages/playground) 是一个完整的浏览器编辑器：Monaco 内置的 LSP 客户端直接连接上面的浏览器服务器。每次发布新版本时自动部署到 [lsby.github.io/idris2-wasm](https://lsby.github.io/idris2-wasm/)，线上总是最新发布的版本；每个 Release 也附带同样的站点（`idris2-wasm-playground-<version>.zip`），解压后用任意静态服务器在 `localhost` 打开即可离线使用。GitHub Pages 不能设置响应头，页面首次打开时注册一个 service worker 补上跨源隔离所需的 COOP/COEP 头，然后刷新一次。本地运行：
+[packages/playground](https://github.com/lsby/idris2-wasm/tree/main/packages/playground) 是一个完整的浏览器编辑器：Monaco 内置的 LSP 客户端直接连接上面的浏览器服务器。在线地址分两个版本：[`/main/`](https://lsby.github.io/idris2-wasm/main/) 是最新发布的版本（根地址 [lsby.github.io/idris2-wasm](https://lsby.github.io/idris2-wasm/) 跳转到这里），[`/dev/`](https://lsby.github.io/idris2-wasm/dev/) 是 dev 分支最近一次通过 CI 的构建，用来在合并和发布前试用。状态栏显示当前版本（`main · <版本>` 或 `dev · <提交>`）并可以切换到另一个；两个版本保存的文件互相独立。每个 Release 也附带 `/main/` 同样的站点（`idris2-wasm-playground-<version>.zip`），解压后用任意静态服务器在 `localhost` 打开即可离线使用。GitHub Pages 不能设置响应头，页面首次打开时注册一个 service worker 补上跨源隔离所需的 COOP/COEP 头，然后刷新一次。本地运行：
 
 ```sh
 pnpm install
@@ -246,14 +246,12 @@ pnpm run test:playground
 
 ## CI 与版本发布
 
-`dev`、`main` 的推送和指向 `main` 的 PR 会从固定源码构建，执行类型检查、Node 与 Chromium 测试（包括游乐场），并生成 npm 安装包和游乐场站点。测试报告和安装包保存在 Actions artifacts 中。`dev` 和 PR 到此为止。
+`dev`、`main` 的推送和指向 `main` 的 PR 会从固定源码构建，执行类型检查、Node 与 Chromium 测试（包括游乐场），并生成 npm 安装包和游乐场站点。测试报告和安装包保存在 Actions artifacts 中。
 
-在 `main` 上，如果 `packages/core/package.json` 的版本还没有 `v<version>` 标签，CI 在全部检查通过后依次：
+- `dev`：检查通过后上传开发版游乐场，随后部署到 `/dev/`。
+- `main`：如果 `packages/core/package.json` 的版本还没有 `v<version>` 标签，检查通过后创建该标签和 GitHub Release，附件为 npm 包 `lsby-idris2-wasm-<version>.tgz`、游乐场 `idris2-wasm-playground-<version>.zip` 和二者的 `SHA256SUMS`，随后把这个 zip 部署到 `/main/`。版本已经发布过的提交只运行检查；重跑已发布版本的工作流（标签指向同一提交）时保留已有的 Release。
 
-1. 创建 `v<version>` 标签和 GitHub Release，附件为 npm 包 `lsby-idris2-wasm-<version>.tgz`、游乐场 `idris2-wasm-playground-<version>.zip` 和二者的 `SHA256SUMS`；
-2. 把同一份游乐场部署到 GitHub Pages。
-
-版本已经发布过的提交只运行检查，线上游乐场不变。重跑已发布版本的工作流（标签指向同一提交）时保留已有的 Release，只重新部署。游乐场的运行时放在 `idris2-wasm/<version>/` 下，发布新版本后浏览器不会把缓存里的旧运行时配给新页面。
+部署由单独的工作流 [pages.yml](https://github.com/lsby/idris2-wasm/blob/main/.github/workflows/pages.yml) 完成：CI 在 `main` 或 `dev` 上通过后，它取最新正式 Release 的游乐场和 `dev` 最近一次通过的构建（保留 90 天），拼成整个站点再部署，因为 Pages 每次部署都整体替换。也可以手动运行它重新部署。游乐场的运行时放在 `idris2-wasm/<version>/`（开发版是 `idris2-wasm/dev-<提交>/`）下，更新后浏览器不会把缓存里的旧运行时配给新页面。
 
 例如更新补丁版本：
 

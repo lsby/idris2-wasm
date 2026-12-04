@@ -31,13 +31,13 @@ if (globalThis.crossOriginIsolated !== true) {
 }
 sessionStorage.removeItem('coi-reloaded')
 
-// 项目文件：上次保存在这个浏览器里的内容，没有就用示例项目。
-const 已存项目 = 读取项目()
+// 项目文件：上次保存在这个浏览器里的内容，没有就用示例项目。main 和 dev 两个版本各存各的。
+const 已存项目 = 读取项目(__PLAYGROUND_BUILD__.channel)
 const 初始文件 = 已存项目?.files ?? 示例文件
 
-// 构建产物把运行资源放在 idris2-wasm/<版本>/ 下（见 vite.config.js）；开发时用包里的 dist/。
-const 版本 = __IDRIS2_WASM_VERSION__
-const 发行目录 = import.meta.env.DEV ? {} : { distUrl: new URL(`idris2-wasm/${版本}/`, document.baseURI).href }
+// 构建产物把运行资源放在 idris2-wasm/<版本或 dev-提交>/ 下（见 vite.config.js）；开发时用包里的 dist/。
+const 构建 = __PLAYGROUND_BUILD__
+const 发行目录 = import.meta.env.DEV ? {} : { distUrl: new URL(`idris2-wasm/${构建.runtimeDir}/`, document.baseURI).href }
 
 // 启动与加载遮罩 ----------------------------------------------------------
 
@@ -259,7 +259,7 @@ async function 关闭(键) {
 // 保存与持久化 ------------------------------------------------------------
 
 function 持久化() {
-  const 成功 = 写入项目({
+  const 成功 = 写入项目(构建.channel, {
     files: Object.fromEntries(已保存),
     open: 标签.filter(是项目文件),
     active: 当前 !== null && 是项目文件(当前) ? 当前 : null,
@@ -411,7 +411,7 @@ document.getElementById('reset-project').onclick = async () => {
     { value: 'cancel', label: '取消' },
   ])
   if (选择 !== 'reset') return
-  清除项目()
+  清除项目(构建.channel)
   离开并刷新()
 }
 
@@ -423,9 +423,24 @@ const 路径导航 = document.getElementById('breadcrumbs')
 const 水印 = document.getElementById('watermark')
 const 问题 = document.getElementById('problems')
 const 光标 = document.getElementById('cursor')
+// 状态栏的版本：main 链接到 Release，dev 链接到提交。部署在 /main/、/dev/ 下时可以切换到另一个。
 const 版本链接 = document.getElementById('version')
-版本链接.textContent = `idris2-wasm ${版本}`
-版本链接.href = `https://github.com/lsby/idris2-wasm/releases/tag/v${版本}`
+const 切换链接 = document.getElementById('switch-channel')
+if (构建.channel === 'dev') {
+  版本链接.textContent = `dev · ${构建.commit.slice(0, 7)}`
+  版本链接.href = `https://github.com/lsby/idris2-wasm/commit/${构建.commit}`
+  版本链接.title = '这个开发版构建对应的提交'
+} else {
+  版本链接.textContent = `main · ${构建.version}`
+  版本链接.href = `https://github.com/lsby/idris2-wasm/releases/tag/v${构建.version}`
+}
+const 另一个 = 构建.channel === 'dev' ? 'main' : 'dev'
+if (location.pathname.endsWith(`/${构建.channel}/`) || location.pathname.endsWith(`/${构建.channel}/index.html`)) {
+  切换链接.textContent = `切换到 ${另一个}`
+  切换链接.href = new URL(`../${另一个}/`, document.baseURI).href
+  切换链接.title = 另一个 === 'dev' ? 'dev 分支最近通过 CI 的构建，尚未发布' : '最新发布的正式版本'
+  切换链接.hidden = false
+}
 const 折叠的目录 = new Set()
 
 let 已安排 = false

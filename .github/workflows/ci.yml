@@ -1,8 +1,9 @@
 name: Build, test and release
 
-# dev：只编译和测试。main：编译测试后，如果 packages/core/package.json 的版本还没有 v<版本> 标签，
-# 就创建 GitHub Release（附 npm 包、游乐场 zip 和校验和），再把同一份游乐场部署到 GitHub Pages。
-# 线上游乐场因此总是最新发布的版本；只合并到 main 而不改版本号不会发布也不会部署。
+# 编译和测试 dev、main 的推送和指向 main 的 PR。
+# dev：另外上传开发版游乐场（artifact playground-dev），由 pages.yml 部署到 /dev/。
+# main：如果 packages/core/package.json 的版本还没有 v<版本> 标签，创建 GitHub Release（附 npm 包、
+# 游乐场 zip 和校验和）；pages.yml 随后把最新 Release 的游乐场部署到 /main/。
 on:
   push:
     branches: [main, dev]
@@ -81,26 +82,38 @@ jobs:
       - name: Test playground (browser language server)
         run: pnpm run test:playground
       - name: Build playground site
-        run: pnpm --filter @lsby/idris2-wasm-playground build
-      - name: Upload playground site
-        if: steps.version.outputs.release == 'true'
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
-        with:
-          path: packages/playground/dist
-      - name: Pack tested package and playground
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          # dev 分支构建开发版（运行时目录按提交区分），其余构建正式版（按版本区分）。
+          IDRIS2_WASM_CHANNEL: ${{ github.ref == 'refs/heads/dev' && 'dev' || 'main' }}
+          IDRIS2_WASM_COMMIT: ${{ github.sha }}
+        run: pnpm --filter @lsby/idris2-wasm-playground build
+      - name: Upload dev playground
+        if: github.ref == 'refs/heads/dev' && github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playground-dev
+          path: packages/playground/dist
+          if-no-files-found: error
+          retention-days: 90
+      - name: Pack tested package
         run: |
           mkdir -p release
           (cd packages/core && pnpm pack --pack-destination ../../release)
-          # 游乐场 zip：与部署到 Pages 的站点相同，另附本地打开的说明。
+      - name: Pack playground
+        if: github.ref != 'refs/heads/dev'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # 与部署到 /main/ 的站点相同，另附本地打开的说明。
           site="$RUNNER_TEMP/idris2-wasm-playground-$VERSION"
           cp -r packages/playground/dist "$site"
           sed "s/{{VERSION}}/$VERSION/g" packages/playground/RELEASE.md > "$site/README.md"
           test -f "$site/index.html"
           test -f "$site/idris2-wasm/$VERSION/chez.wasm"
           (cd "$RUNNER_TEMP" && zip -qr "$GITHUB_WORKSPACE/release/idris2-wasm-playground-$VERSION.zip" "idris2-wasm-playground-$VERSION")
-          (cd release && sha256sum ./*.tgz ./*.zip > SHA256SUMS)
+      - name: Write checksums
+        working-directory: release
+        run: sha256sum -- *.tgz $(compgen -G '*.zip' || true) > SHA256SUMS
       - name: Test installed package
         run: npm --prefix packages/core run test:package -- "$(pwd)/release/"*.tgz
       - name: Upload package
@@ -129,25 +142,6 @@ jobs:
           path: packages/core/results/
           if-no-files-found: ignore
           retention-days: 14
-
-  pages:
-    needs: [build, release]
-    if: needs.build.outputs.release == 'true' && needs.release.result == 'success'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 10
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    steps:
-      - name: Deploy playground to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
 
   release:
     needs: build
