@@ -122,10 +122,12 @@ try {
   // Idris 没有类型信息的位置：关键字给出说明，import 后的模块名显示模块。
   let 悬停于 = async (行: number, 列: number): Promise<string> =>
     JSON.stringify(
-      ((await 连接.sendRequest('textDocument/hover', {
-        textDocument: { uri: 主地址 },
-        position: { line: 行, character: 列 },
-      })) as Hover | null)?.contents ?? null,
+      (
+        (await 连接.sendRequest('textDocument/hover', {
+          textDocument: { uri: 主地址 },
+          position: { line: 行, character: 列 },
+        })) as Hover | null
+      )?.contents ?? null,
     )
   assert.match(await 悬停于(1, 2), /Keyword: brings the public names/)
   assert.match(await 悬停于(1, 10), /module Lib\.Helper/)
@@ -138,9 +140,7 @@ try {
     await 连接.sendRequest('idris2/evaluate', { textDocument: { uri: 主地址 }, expression: 'helper 2' }),
     { value: '3', type: 'Nat' },
   )
-  await assert.rejects(
-    连接.sendRequest('idris2/evaluate', { textDocument: { uri: 主地址 }, expression: 'helper "x"' }),
-  )
+  await assert.rejects(连接.sendRequest('idris2/evaluate', { textDocument: { uri: 主地址 }, expression: 'helper "x"' }))
   LSP结果.push('求值请求')
 
   // 跳转到未打开、从磁盘读入的依赖文件，落在名字上而不是文档注释上。
@@ -273,7 +273,9 @@ try {
   await 连接.sendNotification('workspace/didDeleteFiles', { files: [{ uri: 辅助地址 }] })
   await 清空诊断
   assert.ok(
-    (await 缺模块).diagnostics.some((项): boolean => 项.message.includes('Module Lib.Helper not found')),
+    (await 缺模块).diagnostics.some((项): boolean =>
+      (typeof 项.message === 'string' ? 项.message : 项.message.value).includes('Module Lib.Helper not found'),
+    ),
   )
   LSP结果.push('删除文件后清空其诊断并重新检查')
 
