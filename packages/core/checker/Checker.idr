@@ -29,6 +29,7 @@ import Idris.IDEMode.Parser
 import Idris.ModTree
 import Idris.ProcessIdr
 import Idris.Pretty
+import Idris.Resugar
 import Idris.REPL
 import Idris.REPL.Common
 import Idris.REPL.Opts
@@ -48,7 +49,7 @@ import Core.Options
 %default covering
 
 -- 协议：stdout 中以 AXIOM_ 开头的行由宿主解析并从可读输出中移除。
---   AXIOM_DIAGNOSTIC <json>  一条错误诊断
+--   AXIOM_DIAGNOSTIC <json>  一条诊断（错误或警告）
 --   AXIOM_OUTPUT <path>      生成代码在虚拟文件系统中的路径
 --   AXIOM_CHECK_ACCEPTED     检查（以及请求的代码生成）全部成功
 -- 常驻模式（--serve）另有：
@@ -89,7 +90,11 @@ locationJson (Just fc) =
         PhysicalIdrSrc ident => catch (Just <$> nsToSource fc ident) (\_ => pure Nothing)
         PhysicalPkgSrc fname => pure (Just fname)
         Virtual _ => pure Nothing
-      pure $ "{\"file\":" ++ maybe "null" jsonString file
+      -- 库模块（Prelude、base）没有对应的源文件，附上模块名，由宿主换算到发行包里的源码。
+      let modName = case (file, origin) of
+            (Nothing, PhysicalIdrSrc ident) => ",\"module\":" ++ jsonString (show ident)
+            _ => ""
+      pure $ "{\"file\":" ++ maybe "null" jsonString file ++ modName
           ++ ",\"start\":" ++ jsonPos start ++ ",\"end\":" ++ jsonPos end ++ "}"
 
 diagnosticJson : {auto c : Ref Ctxt Defs} ->
@@ -102,6 +107,20 @@ diagnosticJson phase err = do
   pure $ "{\"phase\":" ++ jsonString phase
     ++ ",\"severity\":\"error\",\"location\":" ++ location
     ++ ",\"message\":" ++ jsonString (show message) ++ "}"
+
+-- Idris 把警告记在 Defs.warnings 里（打印后也不清除），这里转成诊断。
+warningJson : {auto c : Ref Ctxt Defs} ->
+              {auto s : Ref Syn SyntaxInfo} ->
+              {auto o : Ref ROpts REPLOpts} ->
+              Warning -> Core String
+warningJson w = do
+  location <- locationJson (Just (getWarningLoc w))
+  message <- pwarning (killWarningLoc w)
+  pure $ "{\"phase\":\"check\",\"severity\":\"warning\",\"location\":" ++ location
+    ++ ",\"message\":" ++ jsonString (show message) ++ "}"
+
+currentWarnings : {auto c : Ref Ctxt Defs} -> Core (List Warning)
+currentWarnings = reverse . warnings <$> get Ctxt
 
 emitDiagnostic : {auto c : Ref Ctxt Defs} ->
                  {auto s : Ref Syn SyntaxInfo} ->
@@ -153,12 +172,23 @@ checkFile libraryDir inputFile output = do
   addDataDir (libraryDir ++ "/support")
   namespaceName <- ctxtPathToNS inputFile
   m <- newRef MD (initMetadata (PhysicalIdrSrc namespaceName))
-  errors <- buildDeps inputFile
+  -- 与 buildDeps 相同的构建步骤，但在成功后重新读入入口 TTC 之前先取出警告
+  -- （那一步会清空上下文）。只检查不生成代码时不需要重新读入。
+  mods <- getBuildMods EmptyFC [] inputFile
+  errors <- buildMods EmptyFC 1 (length mods) mods
+  traverse_ (\w => do json <- warningJson w
+                      coreLift (putStrLn ("AXIOM_DIAGNOSTIC " ++ json)))
+            !currentWarnings
   case errors of
     [] => do
       case output of
         Nothing => pure ()
-        Just (cg, outfile) =>
+        Just (cg, outfile) => do
+          clearCtxt
+          addPrimitives
+          put MD (initMetadata (PhysicalIdrSrc namespaceName))
+          readAsMain !(getTTCFileName inputFile "ttc")
+          readFromTTM !(getTTCFileName inputFile "ttm")
           catch (generate cg outfile) $ \err => do
             -- 可读输出与检查阶段一致，以 "Error:" 开头并带源码位置。
             coreLift $ putStrLn (show !(display err))
@@ -191,16 +221,18 @@ serveLoad : {auto c : Ref Ctxt Defs} ->
             {auto m : Ref MD Metadata} ->
             {auto u : Ref UST UState} ->
             {auto o : Ref ROpts REPLOpts} ->
-            String -> Core (List Error)
+            String -> Core (List Error, List Warning)
 serveLoad fname = do
   Right source <- coreLift (readFile fname)
-    | Left err => pure [FileErr fname err]
+    | Left err => pure ([FileErr fname err], [])
+  update Ctxt { warnings := [] }
   modIdent <- ctxtPathToNS fname
   mods <- getBuildMods EmptyFC [] fname
   deps <- pure (filter (not . (== modIdent) . buildNS) mods)
   count <- pure (length deps + 1)
   [] <- buildMods EmptyFC 1 count deps
-    | errs => pure errs
+    | errs => pure (errs, !currentWarnings)
+  depWarnings <- currentWarnings
   clearCtxt
   addPrimitives
   lazyActive True
@@ -217,7 +249,7 @@ serveLoad fname = do
                   fname modIdent
   _ <- emitWarningsAndErrors errs
   setSource source
-  pure errs
+  pure (errs, depWarnings ++ !currentWarnings)
 
 -- 查询 -------------------------------------------------------------------
 -- 位置参数与 Idris 一致：行列从 0 开始，列按字符（码点）计。
@@ -317,6 +349,42 @@ laterLocalType pos n = do
       doc <- displayTerm defs ty
       if isInfixOf "?_" (show doc) then firstSolved defs rest else pure (Just ty)
 
+-- 仍然没有解出时（变量在右侧没有出现），从声明检查后保存的子句里取：Idris 为每个子句
+-- 保存了左侧和模式变量的环境，环境里的类型已经解出。找左侧范围包含该位置的子句。
+clauseLocalType : {auto c : Ref Ctxt Defs} ->
+                  {auto s : Ref Syn SyntaxInfo} ->
+                  {auto m : Ref MD Metadata} ->
+                  FilePos -> Name -> Core (Maybe (Doc IdrisSyntax))
+clauseLocalType pos n = do
+  meta <- get MD
+  defs <- get Ctxt
+  firstJust defs (map (fst . snd) (tydecls meta))
+  where
+    inEnv : {vars : _} -> Defs -> Env Term vars -> Core (Maybe (Doc IdrisSyntax))
+    inEnv defs [] = pure Nothing
+    inEnv {vars = x :: _} defs (b :: env) =
+      if localName x == localName n
+         then do ty <- resugar env !(normalise defs env (binderType b))
+                 pure (Just (pretty ty))
+         else inEnv defs env
+
+    inClauses : Defs -> List (vs : Scope ** (Env Term vs, Term vs, Term vs)) -> Core (Maybe (Doc IdrisSyntax))
+    inClauses defs [] = pure Nothing
+    inClauses defs ((_ ** (env, lhs, _)) :: rest) =
+      if maybe False (within pos) (isNonEmptyFC (getLoc lhs))
+         then inEnv defs env
+         else inClauses defs rest
+
+    firstJust : Defs -> List Name -> Core (Maybe (Doc IdrisSyntax))
+    firstJust defs [] = pure Nothing
+    firstJust defs (fn :: fns) = do
+      found <- case !(lookupCtxtExact fn (gamma defs)) of
+        Just gdef => case definition gdef of
+          PMDef _ _ _ _ pats => inClauses defs pats
+          _ => pure Nothing
+        Nothing => pure Nothing
+      maybe (firstJust defs fns) (pure . Just) found
+
 typeAtJson : {auto c : Ref Ctxt Defs} ->
              {auto s : Ref Syn SyntaxInfo} ->
              {auto m : Ref MD Metadata} ->
@@ -339,7 +407,9 @@ typeAtJson pos = do
       -- 归约后才是实际的 Nat。归约前后不同时把原样也返回。
       raw <- displayTerm defs ty
       reduced <- displayTerm defs !(normalise defs Env.empty ty)
+      fromClause <- if isInfixOf "?_" (show reduced) then clauseLocalType pos n else pure Nothing
       let label = pretty0 (localName n) <++> colon
+      let (raw, reduced) = maybe (raw, reduced) (\d => (d, d)) fromClause
       let unreduced = if show raw == show reduced then "null" else richJson syntaxSpan (label <++> raw)
       pure $ "{\"name\":" ++ jsonString (show (localName n)) ++ ",\"range\":" ++ rangeJson nfc
           ++ ",\"local\":true,\"type\":" ++ richJson syntaxSpan (label <++> reduced)
@@ -539,10 +609,13 @@ completeJson pos prefixText = do
     localItem : Defs -> (NonEmptyFC, (Name, Nat, ClosedTerm)) -> Core String
     localItem defs ((_, start, _), (n, _, ty)) = do
       doc <- displayTerm defs ty
-      -- 与悬停相同：绑定处类型未解时改用之后的出现处；仍未解就不显示类型。
-      solved <- if isInfixOf "?_" (show doc)
-                   then maybe (pure Nothing) (\t => Just <$> displayTerm defs t) !(laterLocalType start n)
-                   else pure (Just doc)
+      -- 与悬停相同：绑定处类型未解时改用之后的出现处，再不行用子句环境；仍未解就不显示类型。
+      later <- if isInfixOf "?_" (show doc)
+                  then maybe (pure Nothing) (\t => Just <$> displayTerm defs t) !(laterLocalType start n)
+                  else pure (Just doc)
+      solved <- if maybe True (isInfixOf "?_" . show) later
+                   then maybe later Just <$> clauseLocalType start n
+                   else pure later
       let tyText = case solved of
             Just d => if isInfixOf "?_" (show d) then "null" else jsonString (plainText d)
             Nothing => "null"
@@ -580,9 +653,10 @@ runCommand (SExpList [SymbolAtom "timing", IntegerAtom level]) = do
   setSession ({ logTimings := if level <= 0 then Nothing else Just (integerToNat level) } !getSession)
   pure (okWith "null")
 runCommand (SExpList [SymbolAtom "load", StringAtom file]) = do
-  errs <- serveLoad file
+  (errs, ws) <- serveLoad file
   items <- traverse (diagnosticJson "check") errs
-  pure (okWith (diagnosticsResult items))
+  warns <- traverse warningJson ws
+  pure (okWith (diagnosticsResult (items ++ warns)))
 runCommand (SExpList [SymbolAtom "type-at", StringAtom file, IntegerAtom line, IntegerAtom col]) = do
   requireLoaded file
   okWith <$> typeAtJson (cast line, cast col)

@@ -44,7 +44,7 @@ export type CheckResult = {
   /** Idris's readable output; protocol lines used for diagnostics are removed. */
   stdout: string
   stderr: string
-  /** Structured errors. Empty when accepted; warnings are only in `stdout`. */
+  /** Structured errors and warnings. Accepted results have no errors but may have warnings. */
   diagnostics: Diagnostic[]
   /** Generated code when `emit` was requested and the check succeeded. */
   javascript?: string
@@ -65,7 +65,7 @@ function 是诊断(值: unknown): 值 is Diagnostic {
   let 诊断 = 值 as Record<string, unknown>
   return (
     (诊断.phase === 'check' || 诊断.phase === 'codegen') &&
-    诊断.severity === 'error' &&
+    (诊断.severity === 'error' || 诊断.severity === 'warning') &&
     typeof 诊断.message === 'string' &&
     是位置(诊断.location)
   )
@@ -86,7 +86,7 @@ function 是检查结果(值: unknown): 值 is CheckResult {
     'diagnostics' in 值 &&
     Array.isArray(值.diagnostics) &&
     值.diagnostics.every(是诊断) &&
-    (值.accepted === true) === (值.diagnostics.length === 0) &&
+    (值.accepted === true) === 值.diagnostics.every((项): boolean => 项.severity === 'warning') &&
     ('javascript' in 值 === false || 值.javascript === undefined || typeof 值.javascript === 'string') &&
     值.accepted === (值.exitCode === 0)
   )

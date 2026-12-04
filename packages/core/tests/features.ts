@@ -65,6 +65,14 @@ try {
   assert.equal(唯一诊断(语法错误).location?.line, 3)
   功能结果.push('语法错误带位置')
 
+  let 有警告 = await check({ entry: 'Warn.idr', files: { 'Warn.idr': 'module Warn\n\ncount : List elem -> Nat\ncount xs = length xs\n' } })
+  assert.equal(有警告.accepted, true)
+  assert.deepEqual(
+    有警告.diagnostics.map((项) => [项.severity, 项.location?.file, 项.location?.line]),
+    [['warning', 'Warn.idr', 3]],
+  )
+  功能结果.push('警告作为结构化诊断返回，不影响通过')
+
   let 程序 = 'module Main\n\nmain : IO ()\nmain = do\n  putStrLn "你好, Idris 😀"\n  printLn (sum [1 .. 10])\n'
   for (let 目标 of ['javascript', 'node'] as const) {
     let 编译 = await check({ entry: 'Main.idr', files: { 'Main.idr': 程序 }, emit: 目标 })

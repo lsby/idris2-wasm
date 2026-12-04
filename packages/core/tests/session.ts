@@ -133,11 +133,16 @@ assert.deepEqual(
   定义.map((项): string | null | undefined => 项.location?.file),
   ['Query.idr'],
 )
-assert.equal(定义[0]?.location?.line, 10)
+// 范围是声明里的名字本身，不是从文档注释开始的整个声明。
+assert.deepEqual(定义[0]?.location, { file: 'Query.idr', line: 10, column: 1, endLine: 10, endColumn: 7 })
+assert.equal(定义[0]?.librarySource, null)
+let 带文档 = await 会话.definition('Query.idr', { line: 8, column: 1 })
+assert.deepEqual(带文档[0]?.location, { file: 'Query.idr', line: 7, column: 1, endLine: 7, endColumn: 6 })
 let 库定义 = await 会话.definition('Query.idr', { line: 8, column: 18 })
 assert.equal(库定义[0]?.name, 'Data.Vect.(++)')
 assert.equal(库定义[0]?.location?.file, null)
-会话结果.push('跳转到定义（库定义无源文件）')
+assert.equal(库定义[0]?.librarySource, 'src/base-0.8.0/Data/Vect.idr')
+会话结果.push('跳转到定义（名字范围；库定义给出发行包里的源码）')
 
 let 洞 = await 会话.holes('Query.idr')
 assert.equal(洞.length, 1)
@@ -184,6 +189,10 @@ describe S p = p
 zipV : Vect n a -> Vect n b -> Vect n (a, b)
 zipV [] [] = []
 zipV (y :: ys) (z :: zs) = (y, z) :: zipV ys zs
+
+unusedV : Vect n a -> Maybe b -> Nat
+unusedV xs (Just v) = 0
+unusedV xs Nothing = 1
 `
 await 会话.setFiles({ 'Narrow.idr': 收窄源码 })
 let 收窄行 = 收窄源码.split('\n')
@@ -204,7 +213,11 @@ assert.deepEqual((await 局部类型(12, 'v', 2))[0], 'v : Vect 3 Nat')
 assert.deepEqual(await 局部类型(21, 'p', 2), ['p : Int', 'p : Payload I'])
 assert.deepEqual(await 局部类型(22, 'p', 2), ['p : String', 'p : Payload S'])
 assert.deepEqual((await 局部类型(26, 'ys', 2))[0], 'ys : Vect len a')
-会话结果.push('局部类型随上下文与依赖模式匹配收窄')
+// 右侧没有用到的模式变量：类型取自检查后保存的子句环境。
+assert.deepEqual(await 局部类型(29, 'xs', 1), ['xs : Vect n a', null])
+assert.deepEqual(await 局部类型(29, 'v', 1), ['v : b', null])
+assert.deepEqual(await 局部类型(30, 'xs', 1), ['xs : Vect n a', null])
+会话结果.push('局部类型随上下文与依赖模式匹配收窄（含未使用的模式变量）')
 
 // Idris 元数据里没有的位置：签名里的 Pi 绑定名、原始类型。
 assert.deepEqual(await 局部类型(7, 'b', 1), ['b : Bool', null])
@@ -215,6 +228,17 @@ assert.deepEqual([原始?.type.text, 原始?.range], [
   { line: 4, column: 5, endLine: 4, endColumn: 11 },
 ])
 会话结果.push('签名里的绑定名与原始类型')
+
+// 警告：签名里隐式绑定的小写名字遮蔽了全局的 elem。模块照常通过。
+await 会话.setFiles({ 'Warn.idr': 'module Warn\n\ncount : List elem -> Nat\ncount xs = length xs\n' })
+let 警告 = (await 会话.load('Warn.idr')).diagnostics
+assert.deepEqual(
+  警告.map((项): [string, number | undefined] => [项.severity, 项.location?.line]),
+  [['warning', 3]],
+)
+assert.match(警告[0]?.message ?? '', /elem/)
+assert.deepEqual((await 会话.load('Warn.idr')).diagnostics.length, 1, '重复加载不累积警告')
+会话结果.push('警告作为结构化诊断返回')
 
 // 交互式编辑：结果是对源码的修改，不写回文件。
 let 编辑源码 = [

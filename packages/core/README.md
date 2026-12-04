@@ -42,14 +42,14 @@ console.log(result.stdout)
 ```js
 let result = await check({ entry: 'Example.idr', files: { 'Example.idr': '...' } })
 for (let d of result.diagnostics) {
-  // d.phase: 'check' | 'codegen'；d.severity: 'error'
+  // d.phase: 'check' | 'codegen'；d.severity: 'error' | 'warning'
   // d.location: { file, line, column, endLine, endColumn } 或 null，行列从 1 开始、结束位置不含
   // d.message: Idris 错误说明，不含源码摘录
   console.log(d.location?.file, d.location?.line, d.message)
 }
 ```
 
-`file` 是 `files` 中的虚拟路径，依赖模块中的错误会指向对应文件。`stdout` 仍保留 Idris 的可读输出（含源码摘录和警告）；警告暂不提供结构化形式。
+`file` 是 `files` 中的虚拟路径，依赖模块中的错误会指向对应文件。警告（遮蔽全局名字、不可达子句、弃用等）以 `severity: 'warning'` 的诊断给出，不影响 `accepted`。`stdout` 仍保留 Idris 的可读输出（含源码摘录和警告）。
 
 ### 生成 JavaScript
 
@@ -91,14 +91,14 @@ let { diagnostics, output } = await session.load('Main.idr')
 ```js
 let hover = await session.typeAt('Main.idr', { line: 7, column: 18 })
 // { name: 'Data.Vect.(++)', range, local: false, type: RichText, docs: RichText | null }
-let targets = await session.definition('Main.idr', { line: 7, column: 18 }) // [{ name, location }]
+let targets = await session.definition('Main.idr', { line: 7, column: 18 }) // [{ name, location, librarySource }]
 let holes = await session.holes('Main.idr')         // [{ name, location, type, context: [{ name, type, multiplicity, implicit }] }]
 let tokens = await session.highlight('Main.idr')    // [{ range, kind: 'type' | 'function' | 'bound' | ..., name }]
 ```
 
 - `RichText` 是 Idris 排版后的文本加语义区间：`{ text, spans: [{ start, end, kind, name? }] }`，`start`/`end` 是 `text` 的字符串下标，`kind` 为 `type`、`constructor`、`function`、`bound`、`keyword`、`hole`、`pragma`，可以据此着色或做成可点击的名字。
 - 悬停局部变量时 `local` 为 `true`，类型取自该位置的上下文：同名局部变量遮蔽全局定义，依赖模式匹配后显示收窄并归约后的类型（如 `pick True x` 中 `x : Nat`），归约前的形式（`if True then Nat else String`）放在 `unreduced`。全局名字附带文档注释（去掉了缩进）。类型签名里的绑定名（`(b : Bool) -> ...` 中的 `b`）和原始类型（`String : Type`）也有结果。
-- 随包标准库没有源码，跳转到库定义时 `location.file` 为 `null`。声明范围包含文档注释。
+- 项目文件里的定义，`location` 是声明中名字本身的范围。Prelude 和 base 的定义 `location.file` 为 `null`，`librarySource` 给出发行包里对应源码的路径（相对 `dist/`，如 `src/prelude-0.8.0/Prelude/Show.idr`），`location` 是该文件中的声明范围。
 - 语义高亮来自 Idris 自身的检查结果，能区分类型、构造器、函数和绑定变量。
 - 加载后查询本身只需几毫秒。
 
@@ -155,8 +155,8 @@ let { diagnostics } = await session.load('Main.idr')
 
 包里带一个标准的 LSP 语言服务器，编辑器可以直接接入，得到和装插件类似的体验：
 
-- 打开或修改文件后自动检查并标出错误；洞（`?name`）以提示级诊断显示目标类型和上下文。
-- 悬停显示类型和文档（局部变量显示依赖模式匹配收窄后的类型；关键字显示一句说明，`module`/`import` 后的模块名显示模块），跳转到定义，来自 Idris 的语义高亮。
+- 打开或修改文件后自动检查并标出错误和警告；洞（`?name`）以提示级诊断显示目标类型和上下文。
+- 悬停显示类型和文档（局部变量显示依赖模式匹配收窄后的类型；关键字显示一句说明，`module`/`import` 后的模块名显示模块），跳转到定义（包括随包附带源码的 Prelude 和 base），来自 Idris 的语义高亮。
 - 补全：局部变量、可见的全局名字（带类型）、关键字，输入 `.` 时按命名空间补全。
 - 代码操作（快速修复）：光标在子句左侧的变量上时拆分情况；在类型声明的名字上时生成定义或补子句；在洞上时表达式搜索填洞、用构造器细化、提取引理、改写为 case/with 块。客户端支持延迟计算（`codeAction/resolve`）时，列表即时返回，选中后才运行 Idris。
 
@@ -198,7 +198,7 @@ pnpm run build:ts
 pnpm run dev:playground
 ```
 
-演示里可以把鼠标放到依赖模式匹配收窄的变量上看类型，按 F12 跨文件跳转，看洞的目标类型，改出类型错误，按 Ctrl+. 拆分情况、自动填洞或生成定义，以及输入时的补全。
+演示里可以把鼠标放到依赖模式匹配收窄的变量上看类型，按 F12 跨文件跳转或跳进 Prelude 源码，看洞的目标类型，改出类型错误，按 Ctrl+. 拆分情况、自动填洞或生成定义，以及输入时的补全。
 
 ## 从源码构建
 
@@ -224,7 +224,7 @@ pnpm --filter @lsby/idris2-wasm pack
 
 ## 测试
 
-测试包含向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口还检查路径、限时和并发隔离。常驻会话测试覆盖多模块增量加载、依赖错误定位、文件删除、重启恢复、请求排队与超时，悬停、跳转定义、洞和语义高亮查询，以及交互式编辑和补全。LSP 测试以子进程运行 `idris2-wasm-lsp --stdio`，用官方 JSON-RPC 客户端验证诊断、增量同步、悬停、跳转、语义高亮、代码操作和补全，包括非 ASCII 行的 UTF-16 位置换算。浏览器测试通过本地服务执行相同的语言案例，并通过 browser 入口验证常驻会话（含超过通道容量的分块传输），阻止外部请求。Monaco 演示的端到端测试（`pnpm run test:playground`）在 Chromium 中经 Monaco 内置 LSP 客户端验证诊断、悬停、跨文件跳转、语义高亮、代码操作（延迟计算）和补全。
+测试包含向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口还检查路径、限时和并发隔离。常驻会话测试覆盖多模块增量加载、依赖错误定位、文件删除、重启恢复、请求排队与超时，悬停、跳转定义、洞和语义高亮查询，以及交互式编辑和补全。LSP 测试以子进程运行 `idris2-wasm-lsp --stdio`，用官方 JSON-RPC 客户端验证诊断、增量同步、悬停、跳转、语义高亮、代码操作和补全，包括非 ASCII 行的 UTF-16 位置换算。浏览器测试通过本地服务执行相同的语言案例，并通过 browser 入口验证常驻会话（含超过通道容量的分块传输），阻止外部请求。Monaco 演示的端到端测试（`pnpm run test:playground`）在 Chromium 中经 Monaco 内置 LSP 客户端验证诊断、悬停、跨文件跳转和跳转到标准库源码、语义高亮、代码操作（延迟计算）和补全。
 
 检查器入口位于 [checker/Checker.idr](https://github.com/lsby/idris2-wasm/blob/main/packages/core/checker/Checker.idr)。一次性检查调用官方 `Idris.ModTree.buildDeps`；常驻模式用同一模块的公开函数（`getBuildMods`、`buildMods`、`ProcessIdr.process`）组合加载流程，省去 `buildDeps` 成功后把入口 TTC 连同全部导入重新读回的步骤，检查结果相同。Idris 本身的源码未作任何修改。构建细节和 Chez 的 FFI 修补代码见 [构建说明](https://github.com/lsby/idris2-wasm/blob/main/packages/core/scripts/README.md)。
 

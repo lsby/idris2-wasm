@@ -2,7 +2,7 @@
 // Node 语言服务器入口：`idris2-wasm-lsp --stdio`。启动时读取工作区内全部 .idr 文件。
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createConnection, ProposedFeatures } from 'vscode-languageserver/node'
 import { getSession } from '../index.js'
 import { 校验路径 } from '../shared.js'
@@ -34,5 +34,14 @@ async function 读取工作区(根地址: string): Promise<Record<string, string
 }
 
 let 连接 = createConnection(ProposedFeatures.all)
-startLanguageServer(连接, { session: getSession(), readWorkspace: 读取工作区 })
+// 发行包里的标准库源码（lib/lsp/node.js → ../../dist/）。
+const 发行目录 = fileURLToPath(new URL('../../dist/', import.meta.url))
+startLanguageServer(连接, {
+  session: getSession(),
+  readWorkspace: 读取工作区,
+  librarySources: {
+    uri: (相对路径): string => pathToFileURL(path.join(发行目录, 相对路径)).href,
+    read: (相对路径): Promise<string> => readFile(path.join(发行目录, 相对路径), 'utf8'),
+  },
+})
 连接.listen()

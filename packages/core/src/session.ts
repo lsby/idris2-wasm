@@ -14,7 +14,7 @@ import {
   转换悬停,
 } from './query-types.js'
 import { type Diagnostic, type 原始诊断, 校验路径, 转换诊断 } from './shared.js'
-import { type SourceEdit, 位置上的词, 插入引理声明, 替换行, 行后插入, 补全前缀 } from './edits.js'
+import { type SourceEdit, 位置上的词, 名字范围, 插入引理声明, 替换行, 行后插入, 补全前缀 } from './edits.js'
 import type { CompletionEntry } from './query-types.js'
 import type { 工作线程消息 } from './session-runtime.js'
 
@@ -26,7 +26,7 @@ export type SessionOptions = {
 }
 
 export type LoadResult = {
-  /** Structured errors; empty when the module and its imports check. */
+  /** Structured errors and warnings; the module checks when there is no error. */
   diagnostics: Diagnostic[]
   /** Idris's readable output for this load (build progress, full error text, warnings). */
   output: string
@@ -207,9 +207,14 @@ export class IdrisSession {
   /** Where the name under a position is defined. Several targets when the name is ambiguous. */
   async definition(file: string, position: SourcePosition): Promise<DefinitionTarget[]> {
     let [行, 列] = 转换位置参数(position)
-    return 转换定义(
+    let 目标 = 转换定义(
       (await this.#查询(file, `(:definition ${转义(file)} ${行} ${列})`)) as Parameters<typeof 转换定义>[0],
     )
+    return 目标.map((项): DefinitionTarget => {
+      let 位置 = 项.location
+      let 文本 = 位置?.file === null || 位置 === null ? undefined : this.#文件.get(位置.file)
+      return 位置 === null || 文本 === undefined ? 项 : { ...项, location: { ...位置, ...名字范围(文本, 位置, 项.name) } }
+    })
   }
 
   /** Holes (`?name`) in the module, with their goal types and the variables in scope. */

@@ -13,7 +13,8 @@ export type DiagnosticLocation = {
 export type Diagnostic = {
   /** `check` for type checking, `codegen` for errors while emitting JavaScript. */
   phase: 'check' | 'codegen'
-  severity: 'error'
+  /** Errors reject the module; warnings (shadowing, unreachable clauses, deprecations…) do not. */
+  severity: 'error' | 'warning'
   /** Idris's message without the source excerpt. */
   message: string
   location: DiagnosticLocation | null
@@ -32,7 +33,7 @@ export function 校验路径(路径: string): void {
 
 export type 原始诊断 = {
   phase: Diagnostic['phase']
-  severity: 'error'
+  severity: Diagnostic['severity']
   message: string
   location: { file: string | null; start: [number, number]; end: [number, number] } | null
 }

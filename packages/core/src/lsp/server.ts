@@ -20,7 +20,7 @@ import {
 } from 'vscode-languageserver'
 import { TextDocument } from 'vscode-languageserver-textdocument'
 import type { DiagnosticLocation } from '../shared.js'
-import { type SourceEdit, 位置上的词 } from '../edits.js'
+import { type SourceEdit, 位置上的词, 名字范围 } from '../edits.js'
 import type { CompletionKind, RichText, SemanticTokenKind, SourcePosition, SourceRange } from '../query-types.js'
 import type { IdrisSession } from '../session.js'
 
@@ -37,6 +37,15 @@ export type LanguageServerOptions = {
   rootUri?: string
   /** Delay between the last edit and re-checking. Defaults to 300 ms. */
   debounceMs?: number
+  /**
+   * Where the bundled Prelude/base sources can be opened, so "go to definition" works for library
+   * names. `path` is a `DefinitionTarget.librarySource` (relative to the package's `dist/`).
+   * Without it library definitions are not reported.
+   */
+  librarySources?: {
+    uri: (path: string) => string
+    read: (path: string) => Promise<string>
+  }
 }
 
 /** 语义高亮的图例；顺序即编号。 */
@@ -213,7 +222,11 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
       按文件.set(文件, 列表)
     }
     for (let 诊断 of 结果.diagnostics)
-      加入(诊断.location, { severity: DiagnosticSeverity.Error, source: 'idris2', message: 诊断.message })
+      加入(诊断.location, {
+        severity: 诊断.severity === 'error' ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
+        source: 'idris2',
+        message: 诊断.message,
+      })
     for (let 洞 of 洞列表) {
       let 上下文 = 洞.context.map(
         (项): string => `${项.implicit ? '{' : ''}${项.name} : ${项.type.text}${项.implicit ? '}' : ''}`,
@@ -369,31 +382,32 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     if (相对路径 === null) return []
     try {
       let 目标 = await 会话.definition(相对路径, 会话位置(相对路径, 参数.position))
-      return 目标.flatMap((项): Location[] => {
+      let 结果: Location[] = []
+      for (let 项 of 目标) {
         let 位置 = 项.location
-        if (位置 === null || 位置.file === null || 内容.has(位置.file) === false) return []
-        return [{ uri: 地址(位置.file), range: 定位名字(位置.file, 位置, 项.name) }]
-      })
+        if (位置 === null) continue
+        if (位置.file !== null && 内容.has(位置.file)) 结果.push({ uri: 地址(位置.file), range: 转范围(位置.file, 位置) })
+        else if (项.librarySource !== null && options.librarySources !== undefined) {
+          let 库 = options.librarySources
+          let 文本 = await 库.read(项.librarySource).catch((): string | null => null)
+          if (文本 === null) continue
+          let 范围 = 名字范围(文本, 位置, 项.name)
+          let 行 = 文本.split('\n')
+          结果.push({
+            uri: 库.uri(项.librarySource),
+            range: {
+              start: { line: 范围.line - 1, character: 转UTF16(行[范围.line - 1] ?? '', 范围.column - 1) },
+              end: { line: 范围.endLine - 1, character: 转UTF16(行[范围.endLine - 1] ?? '', 范围.endColumn - 1) },
+            },
+          })
+        }
+      }
+      return 结果
     } catch (错误) {
       记录错误(错误)
       return []
     }
   })
-
-  // Idris 记录的声明范围从文档注释开始；跳转时落到声明里名字所在的位置。
-  function 定位名字(文件: string, 位置: DiagnosticLocation, 全名: string): Range {
-    // 运算符名字本身可能带点，如 Prelude.(.)，取括号部分。
-    let 短名 = 全名.endsWith(')') ? 全名.slice(全名.lastIndexOf('(')) : 全名.slice(全名.lastIndexOf('.') + 1)
-    for (let 行 = 位置.line - 1; 行 < 位置.endLine; 行++) {
-      let 文本 = 行文本(文件, 行)
-      let 去空白 = 文本.trimStart()
-      if (去空白.startsWith('|||') || 去空白.startsWith('--') || 去空白.startsWith('%')) continue
-      let 列 = 文本.indexOf(短名)
-      if (列 === -1) continue
-      return { start: { line: 行, character: 列 }, end: { line: 行, character: 列 + 短名.length } }
-    }
-    return 转范围(文件, 位置)
-  }
 
   connection.languages.semanticTokens.on(async (参数) => {
     let 相对路径 = 路径(参数.textDocument.uri)

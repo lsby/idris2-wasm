@@ -80,6 +80,25 @@ try {
   assert.deepEqual(跳转, { 文件: '/project/Shapes.idr', 行: 4, 列: 6 })
   结果.push('跨文件跳转到定义')
 
+  // 跳转到标准库：打开发行包里的 Prelude 源码，只读。
+  const 库跳转 = await 页.evaluate(async () => {
+    const { monaco, 编辑器, 模型 } = window.idrisDemo
+    const 主 = 模型.get('Main.idr')
+    编辑器.setModel(主)
+    const 行 = 主.getLineContent(12)
+    编辑器.setPosition({ lineNumber: 12, column: 行.indexOf('show') + 2 })
+    编辑器.trigger('test', 'editor.action.revealDefinition', null)
+    for (let 次 = 0; 次 < 100; 次++) {
+      if (编辑器.getModel().uri.path.endsWith('Prelude/Show.idr')) break
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    const 位置 = 编辑器.getPosition()
+    const 词 = 编辑器.getModel().getWordAtPosition(位置)?.word
+    return { 文件: 编辑器.getModel().uri.path.replace(/^.*\/src\//, ''), 词, 只读: 编辑器.getOption(monaco.editor.EditorOption.readOnly) }
+  })
+  assert.deepEqual(库跳转, { 文件: 'prelude-0.8.0/Prelude/Show.idr', 词: 'show', 只读: true })
+  结果.push('跳转到标准库源码（只读）')
+
   // 编辑出类型错误：诊断更新到出错的行。
   const 错误 = await 页.evaluate(async () => {
     const { monaco, 模型 } = window.idrisDemo

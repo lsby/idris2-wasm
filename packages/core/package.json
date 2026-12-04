@@ -35,6 +35,7 @@
     "dist/chez.wasm",
     "dist/chez.data",
     "dist/lib",
+    "dist/src",
     "dist/support",
     "dist/licenses",
     "dist/build-info.json",

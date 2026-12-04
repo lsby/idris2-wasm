@@ -11,10 +11,37 @@ const 状态 = document.getElementById('status')
 
 // 语言服务器在本页面线程，Idris 在它自己的 Web Worker 里；编辑器用 Monaco 内置的 LSP 客户端，
 // 两端通过 MessageChannel 说标准 LSP。浏览器里没有磁盘，项目文件通过 files 交给服务器。
-const 通道 = new MessageChannel()
-startBrowserLanguageServer(通道.port1, { rootUri: 根, files })
-通道.port2.start()
-new monaco.lsp.MonacoLspClient(monaco.lsp.createTransportToWorker(通道.port2))
+const 服务器通道 = new MessageChannel()
+const 客户端通道 = new MessageChannel()
+startBrowserLanguageServer(服务器通道.port1, { rootUri: 根, files })
+
+// 中间转发一层：跳转到标准库定义时，目标是发行包里的源码 URL。Monaco 的 LSP 客户端只接受
+// 已有模型的目标，所以在把结果交给客户端之前先取回源码、建好只读模型。按顺序转发。
+let 转发 = Promise.resolve()
+服务器通道.port2.onmessage = (事件) => {
+  转发 = 转发.then(async () => {
+    await 准备库文件(事件.data)
+    客户端通道.port1.postMessage(事件.data)
+  })
+}
+客户端通道.port1.onmessage = (事件) => 服务器通道.port2.postMessage(事件.data)
+客户端通道.port2.start()
+new monaco.lsp.MonacoLspClient(monaco.lsp.createTransportToWorker(客户端通道.port2))
+
+function 查找模型(地址) {
+  return monaco.editor.getModels().find((m) => m.uri.toString(true).toLowerCase() === 地址.toLowerCase())
+}
+
+async function 准备库文件(消息) {
+  const 结果 = 消息?.result
+  const 位置列表 = Array.isArray(结果) ? 结果 : 结果 && typeof 结果 === 'object' ? [结果] : []
+  for (const 位置 of 位置列表) {
+    const 地址 = 位置?.uri ?? 位置?.targetUri
+    if (typeof 地址 !== 'string' || /^https?:/.test(地址) === false || 查找模型(地址)) continue
+    const 响应 = await fetch(地址).catch(() => null)
+    if (响应?.ok) monaco.editor.createModel(await 响应.text(), 'idris', monaco.Uri.parse(地址))
+  }
+}
 
 monaco.languages.register({ id: 'idris', extensions: ['.idr'] })
 monaco.languages.setMonarchTokensProvider('idris', idrisLanguage)
@@ -50,7 +77,24 @@ const 编辑器 = monaco.editor.create(document.getElementById('editor'), {
 const 标签栏 = document.getElementById('tabs')
 function 显示(路径) {
   编辑器.setModel(模型.get(路径))
+  编辑器.updateOptions({ readOnly: false })
   for (const 按钮 of 标签栏.children) 按钮.classList.toggle('active', 按钮.dataset.path === 路径)
+}
+
+// 标准库源码以只读标签页打开，标签名是模块路径。
+function 显示库文件(库模型) {
+  const 名称 = 库模型.uri.path.replace(/^.*\/src\/[^/]+\//, '')
+  let 按钮 = [...标签栏.children].find((b) => b.dataset.library === 库模型.uri.toString())
+  if (!按钮) {
+    按钮 = document.createElement('button')
+    按钮.textContent = 名称 + ' (只读)'
+    按钮.dataset.library = 库模型.uri.toString()
+    按钮.onclick = () => 显示库文件(库模型)
+    标签栏.append(按钮)
+  }
+  编辑器.setModel(库模型)
+  编辑器.updateOptions({ readOnly: true })
+  for (const b of 标签栏.children) b.classList.toggle('active', b === 按钮)
 }
 for (const 路径 of 模型.keys()) {
   const 按钮 = document.createElement('button')
@@ -64,8 +108,10 @@ monaco.editor.registerEditorOpener({
   openCodeEditor(_来源, 资源, 选区) {
     // LSP 客户端会把 URI 转成小写，这里按不区分大小写查找。
     const 路径 = [...模型.keys()].find((p) => (根 + p).toLowerCase() === 资源.toString(true).toLowerCase())
-    if (!路径) return false
-    显示(路径)
+    const 库模型 = 路径 ? undefined : 查找模型(资源.toString(true))
+    if (!路径 && !库模型) return false
+    if (路径) 显示(路径)
+    else 显示库文件(库模型)
     if (选区) {
       const 范围 =
         'startLineNumber' in 选区 ? 选区 : new monaco.Range(选区.lineNumber, 选区.column, 选区.lineNumber, 选区.column)

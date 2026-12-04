@@ -1,10 +1,10 @@
 // Node 语言服务器：以子进程运行 idris2-wasm-lsp --stdio，用官方 JSON-RPC 客户端驱动。
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   type CodeAction,
   type CompletionItem,
@@ -139,6 +139,18 @@ try {
     { uri: 辅助地址, range: { start: { line: 4, character: 0 }, end: { line: 4, character: 6 } } },
   ])
   LSP结果.push('跳转到工作区中的依赖文件')
+
+  // 跳转到标准库：打开发行包里的源码，落在名字上。
+  let 库定义 = (await 连接.sendRequest('textDocument/definition', {
+    textDocument: { uri: 主地址 },
+    position: { line: 4, character: '标签 = "😀" +'.length },
+  })) as Location[]
+  assert.equal(库定义.length, 1)
+  assert.match(库定义[0]?.uri ?? '', /\/dist\/src\/prelude-0\.8\.0\/Prelude\/Types\.idr$/)
+  let 库源码 = (await readFile(fileURLToPath(库定义[0]?.uri ?? ''), 'utf8')).split('\n')
+  let 库范围 = 库定义[0]?.range
+  assert.equal(库源码[库范围?.start.line ?? -1]?.slice(库范围?.start.character, 库范围?.end.character), '++')
+  LSP结果.push('跳转到标准库源码')
 
   let 标记 = (await 连接.sendRequest('textDocument/semanticTokens/full', {
     textDocument: { uri: 主地址 },

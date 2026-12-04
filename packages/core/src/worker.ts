@@ -68,7 +68,7 @@ async function 执行(): Promise<void> {
     else 可读行.push(行)
   }
   let 输出 = 可读行.join('\n')
-  if (代码 === 1 && (输出.includes('Error:') === false || 诊断.length === 0))
+  if (代码 === 1 && (输出.includes('Error:') === false || 诊断.every((项): boolean => 项.severity !== 'error')))
     throw new Error(`Checker failed without an Idris diagnostic: ${stderr.join('\n')}\n${输出}`)
   if (代码 === 0 && 输出.includes('AXIOM_CHECK_ACCEPTED') === false)
     throw new Error('Checker exited successfully without its acceptance marker')

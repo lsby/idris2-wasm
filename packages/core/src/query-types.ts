@@ -37,8 +37,16 @@ export type HoverInfo = {
 
 export type DefinitionTarget = {
   name: string
-  /** `file` is null for definitions in the bundled libraries, whose sources are not included. */
+  /**
+   * Where the name is declared. For project files the range covers the name itself. For the
+   * bundled libraries `file` is null and the range is Idris's declaration range in `librarySource`.
+   */
   location: DiagnosticLocation | null
+  /**
+   * For definitions in the bundled Prelude and base libraries: the source file's path inside the
+   * package's `dist/` directory, e.g. `src/prelude-0.8.0/Prelude/Basics.idr`. Null otherwise.
+   */
+  librarySource: string | null
 }
 
 export type HoleInfo = {
@@ -120,8 +128,23 @@ export function 转换悬停(原始: 原始悬停 | null): HoverInfo | null {
   }
 }
 
-export function 转换定义(原始: { name: string; location: 原始位置 | null }[]): DefinitionTarget[] {
-  return 原始.map((项): DefinitionTarget => ({ name: 项.name, location: 转换位置(项.location) }))
+// 随发行包提供源码的库模块：prelude 包含这几个顶层模块和 Prelude.*，其余都属于 base。
+function 库源码(模块: string | undefined): string | null {
+  if (模块 === undefined || /^[A-Z][\w']*(\.[A-Z][\w']*)*$/.test(模块) === false) return null
+  let 包 = ['Builtin', 'PrimIO', 'Prelude'].includes(模块.split('.')[0] ?? '') ? 'prelude' : 'base'
+  return `src/${包}-0.8.0/${模块.replaceAll('.', '/')}.idr`
+}
+
+export function 转换定义(
+  原始: { name: string; location: (原始位置 & { module?: string }) | null }[],
+): DefinitionTarget[] {
+  return 原始.map(
+    (项): DefinitionTarget => ({
+      name: 项.name,
+      location: 转换位置(项.location),
+      librarySource: 项.location?.file === null ? 库源码(项.location.module) : null,
+    }),
+  )
 }
 
 export function 转换洞(

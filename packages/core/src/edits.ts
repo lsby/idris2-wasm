@@ -75,3 +75,26 @@ export function 插入引理声明(文本: string, 洞行: number, 声明: strin
   }
   return { range: { line: 1, column: 1, endLine: 1, endColumn: 1 }, newText: 声明 + '\n\n' }
 }
+
+/**
+ * Idris 记录的声明范围从文档注释开始；换成声明里名字本身的范围（找不到就保持原样）。
+ * 运算符名字本身可能带点，如 Prelude.(.)，取括号里的部分。
+ */
+export function 名字范围(文本: string, 范围: SourceRange, 全名: string): SourceRange {
+  let 短名 = 全名.endsWith(')') ? 全名.slice(全名.lastIndexOf('(') + 1, -1) : 全名.slice(全名.lastIndexOf('.') + 1)
+  let 行 = 文本.split('\n')
+  let 是标识符 = /^[\p{L}_][\p{L}\p{N}_']*$/u.test(短名)
+  for (let 下标 = 范围.line - 1; 下标 < 范围.endLine && 下标 < 行.length; 下标++) {
+    let 内容 = 行[下标] ?? ''
+    let 去空白 = 内容.trimStart()
+    if (去空白.startsWith('|||') || 去空白.startsWith('--') || 去空白.startsWith('%')) continue
+    for (let 起 = 内容.indexOf(短名); 起 !== -1; 起 = 内容.indexOf(短名, 起 + 1)) {
+      let 止 = 起 + 短名.length
+      // 标识符要整词匹配（helper 不能匹配到 helpers 里）。
+      if (是标识符 && (/[\p{L}\p{N}_']/u.test(内容[起 - 1] ?? '') || /[\p{L}\p{N}_']/u.test(内容[止] ?? ''))) continue
+      let 列 = [...内容.slice(0, 起)].length + 1
+      return { line: 下标 + 1, column: 列, endLine: 下标 + 1, endColumn: 列 + [...短名].length }
+    }
+  }
+  return 范围
+}

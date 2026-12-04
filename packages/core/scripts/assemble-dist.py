@@ -27,6 +27,19 @@ for package in ['prelude', 'base']:
         target = dist / 'lib' / f'{package}-0.8.0' / file.relative_to(source)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(file, target)
+# Library sources, for "go to definition" on Prelude/base names (positions in the TTCs refer to these).
+for package in ['prelude', 'base']:
+    source = root / 'idris' / 'libs' / package
+    files = list(source.rglob('*.idr'))
+    if not files:
+        raise SystemExit(f'No standard library sources found in {source}')
+    for file in files:
+        relative = file.relative_to(source)
+        if relative.parts[0] == 'build':
+            continue
+        target = dist / 'src' / f'{package}-0.8.0' / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(file, target)
 # Runtime files read by Idris's JavaScript code generator (emit option).
 js_support = sorted((root / 'idris' / 'support' / 'js').glob('*.js'))
 if not any(file.name == 'support.js' for file in js_support):

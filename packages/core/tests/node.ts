@@ -40,7 +40,8 @@ try {
     检查记录.push(记录)
     assert.equal(结果.accepted, 案例.接受, `${案例.名称}: ${结果.stdout}\n${结果.stderr}`)
     assert.equal(结果.exitCode, 案例.接受 === true ? 0 : 1, 案例.名称)
-    assert.equal(结果.diagnostics.length === 0, 案例.接受, `${案例.名称}: 诊断数量与结果不符`)
+    let 错误数 = 结果.diagnostics.filter((项): boolean => 项.severity === 'error').length
+    assert.equal(错误数 === 0, 案例.接受, `${案例.名称}: 诊断数量与结果不符`)
     for (let 诊断 of 结果.diagnostics) {
       assert.equal(诊断.phase, 'check', 案例.名称)
       assert.ok(诊断.message.length > 0, 案例.名称)
