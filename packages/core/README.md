@@ -204,7 +204,7 @@ startBrowserLanguageServer(channel.port1, { rootUri: 'file:///project/', files: 
 
 ### 游乐场（Monaco）
 
-[packages/playground](https://github.com/lsby/idris2-wasm/tree/main/packages/playground) 是一个完整的浏览器编辑器：Monaco 内置的 LSP 客户端直接连接上面的浏览器服务器。主分支每次通过 CI 后自动部署到 [lsby.github.io/idris2-wasm](https://lsby.github.io/idris2-wasm/)。GitHub Pages 不能设置响应头，页面首次打开时注册一个 service worker 补上跨源隔离所需的 COOP/COEP 头，然后刷新一次。本地运行：
+[packages/playground](https://github.com/lsby/idris2-wasm/tree/main/packages/playground) 是一个完整的浏览器编辑器：Monaco 内置的 LSP 客户端直接连接上面的浏览器服务器。每次发布新版本时自动部署到 [lsby.github.io/idris2-wasm](https://lsby.github.io/idris2-wasm/)，线上总是最新发布的版本；每个 Release 也附带同样的站点（`idris2-wasm-playground-<version>.zip`），解压后用任意静态服务器在 `localhost` 打开即可离线使用。GitHub Pages 不能设置响应头，页面首次打开时注册一个 service worker 补上跨源隔离所需的 COOP/COEP 头，然后刷新一次。本地运行：
 
 ```sh
 pnpm install
@@ -246,9 +246,14 @@ pnpm run test:playground
 
 ## CI 与版本发布
 
-主分支和 PR 会从固定源码构建，执行类型检查、Node 与 Chromium 测试，并生成带 SHA-256 校验文件的 npm 安装包。测试报告和安装包保存在 Actions artifacts 中。
+`dev`、`main` 的推送和指向 `main` 的 PR 会从固定源码构建，执行类型检查、Node 与 Chromium 测试（包括游乐场），并生成 npm 安装包和游乐场站点。测试报告和安装包保存在 Actions artifacts 中。`dev` 和 PR 到此为止。
 
-主分支的 `packages/core/package.json` 版本发生变化时，CI 在全部检查通过后自动创建 `v<version>` 标签和 GitHub Release，上传 `.tgz` 与 `SHA256SUMS`。同版本提交只运行检查；也可以手动运行工作流发布尚未生成的版本。
+在 `main` 上，如果 `packages/core/package.json` 的版本还没有 `v<version>` 标签，CI 在全部检查通过后依次：
+
+1. 创建 `v<version>` 标签和 GitHub Release，附件为 npm 包 `lsby-idris2-wasm-<version>.tgz`、游乐场 `idris2-wasm-playground-<version>.zip` 和二者的 `SHA256SUMS`；
+2. 把同一份游乐场部署到 GitHub Pages。
+
+版本已经发布过的提交只运行检查，线上游乐场不变。重跑已发布版本的工作流（标签指向同一提交）时保留已有的 Release，只重新部署。游乐场的运行时放在 `idris2-wasm/<version>/` 下，发布新版本后浏览器不会把缓存里的旧运行时配给新页面。
 
 例如更新补丁版本：
 

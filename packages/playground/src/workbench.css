@@ -144,6 +144,8 @@ kbd {
 #statusbar { height: 22px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 6px; background: var(--accent); color: #fff; font-size: 12px; }
 #statusbar > span { padding: 0 6px; white-space: nowrap; }
 #statusbar .spacer { flex: 1; }
+#statusbar a { padding: 0 6px; color: inherit; text-decoration: none; }
+#statusbar a:hover { background: rgba(255, 255, 255, .12); }
 
 /* 右键菜单与对话框 */
 #contextmenu {

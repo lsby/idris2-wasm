@@ -1,8 +1,11 @@
 name: Build, test and release
 
+# dev：只编译和测试。main：编译测试后，如果 packages/core/package.json 的版本还没有 v<版本> 标签，
+# 就创建 GitHub Release（附 npm 包、游乐场 zip 和校验和），再把同一份游乐场部署到 GitHub Pages。
+# 线上游乐场因此总是最新发布的版本；只合并到 main 而不改版本号不会发布也不会部署。
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -12,7 +15,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 defaults:
   run:
@@ -43,8 +46,6 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BRANCH_REF: ${{ github.ref }}
-          BEFORE_SHA: ${{ github.event.before }}
-          FORCED_PUSH: ${{ github.event.forced }}
         run: |
           node --input-type=module <<'NODE'
           import { appendFileSync, readFileSync } from 'node:fs'
@@ -52,24 +53,15 @@ jobs:
           let version = JSON.parse(readFileSync('packages/core/package.json', 'utf8')).version
           if (typeof version !== 'string' || /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version) === false)
             throw new Error('packages/core/package.json version must be a semantic version')
-          let publish = false
-          if (process.env.BRANCH_REF === 'refs/heads/main') {
-            if (process.env.EVENT_NAME === 'workflow_dispatch') publish = true
-            else if (process.env.EVENT_NAME === 'push' && process.env.FORCED_PUSH !== 'true') {
-              let before = process.env.BEFORE_SHA
-              if (typeof before !== 'string' || /^[0-9a-f]{40}$/.test(before) === false)
-                throw new Error('Push event has no valid previous commit')
-              let previous = null
-              if (/^0+$/.test(before) === false) {
-                try {
-                  previous = JSON.parse(execFileSync('git', ['show', `${before}:packages/core/package.json`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).version
-                } catch {
-                  previous = JSON.parse(execFileSync('git', ['show', `${before}:package.json`], { encoding: 'utf8' })).version
-                }
-              }
-              publish = previous !== version
-            }
-          }
+          // 版本还没有标签时发布；标签已指向当前提交时（重跑）也继续，发布步骤会保留已有的 Release 并重新部署。
+          let tagged = null
+          try {
+            tagged = execFileSync('git', ['rev-list', '--max-count=1', `refs/tags/v${version}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+          } catch {}
+          let head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+          let onMain = process.env.BRANCH_REF === 'refs/heads/main' && ['push', 'workflow_dispatch'].includes(process.env.EVENT_NAME)
+          let publish = onMain && (tagged === null || tagged === head)
+          console.log(`version ${version}, tag ${tagged ?? 'missing'}, publish ${publish}`)
           appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ntag=v${version}\nrelease=${publish}\n`)
           NODE
       - name: Install build tools
@@ -91,15 +83,24 @@ jobs:
       - name: Build playground site
         run: pnpm --filter @lsby/idris2-wasm-playground build
       - name: Upload playground site
-        if: github.ref == 'refs/heads/main'
+        if: steps.version.outputs.release == 'true'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
           path: packages/playground/dist
-      - name: Pack tested package
+      - name: Pack tested package and playground
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p release
           (cd packages/core && pnpm pack --pack-destination ../../release)
-          (cd release && sha256sum ./*.tgz > SHA256SUMS)
+          # 游乐场 zip：与部署到 Pages 的站点相同，另附本地打开的说明。
+          site="$RUNNER_TEMP/idris2-wasm-playground-$VERSION"
+          cp -r packages/playground/dist "$site"
+          sed "s/{{VERSION}}/$VERSION/g" packages/playground/RELEASE.md > "$site/README.md"
+          test -f "$site/index.html"
+          test -f "$site/idris2-wasm/$VERSION/chez.wasm"
+          (cd "$RUNNER_TEMP" && zip -qr "$GITHUB_WORKSPACE/release/idris2-wasm-playground-$VERSION.zip" "idris2-wasm-playground-$VERSION")
+          (cd release && sha256sum ./*.tgz ./*.zip > SHA256SUMS)
       - name: Test installed package
         run: npm --prefix packages/core run test:package -- "$(pwd)/release/"*.tgz
       - name: Upload package
@@ -130,8 +131,8 @@ jobs:
           retention-days: 14
 
   pages:
-    needs: build
-    if: github.ref == 'refs/heads/main'
+    needs: [build, release]
+    if: needs.build.outputs.release == 'true' && needs.release.result == 'success'
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
@@ -192,5 +193,5 @@ jobs:
           fi
           prerelease=()
           if [[ "$RELEASE_TAG" == *-* ]]; then prerelease+=(--prerelease); fi
-          gh release create "$RELEASE_TAG" release/*.tgz release/SHA256SUMS \
+          gh release create "$RELEASE_TAG" release/*.tgz release/*.zip release/SHA256SUMS \
             --target "$TARGET_SHA" --title "$RELEASE_TAG" --generate-notes "${prerelease[@]}"

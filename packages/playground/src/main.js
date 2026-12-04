@@ -35,8 +35,9 @@ sessionStorage.removeItem('coi-reloaded')
 const 已存项目 = 读取项目()
 const 初始文件 = 已存项目?.files ?? 示例文件
 
-// 构建产物把运行资源放在 idris2-wasm/ 下；开发时用包里的 dist/。
-const 发行目录 = import.meta.env.DEV ? {} : { distUrl: new URL('idris2-wasm/', document.baseURI).href }
+// 构建产物把运行资源放在 idris2-wasm/<版本>/ 下（见 vite.config.js）；开发时用包里的 dist/。
+const 版本 = __IDRIS2_WASM_VERSION__
+const 发行目录 = import.meta.env.DEV ? {} : { distUrl: new URL(`idris2-wasm/${版本}/`, document.baseURI).href }
 
 // 启动与加载遮罩 ----------------------------------------------------------
 
@@ -422,6 +423,9 @@ const 路径导航 = document.getElementById('breadcrumbs')
 const 水印 = document.getElementById('watermark')
 const 问题 = document.getElementById('problems')
 const 光标 = document.getElementById('cursor')
+const 版本链接 = document.getElementById('version')
+版本链接.textContent = `idris2-wasm ${版本}`
+版本链接.href = `https://github.com/lsby/idris2-wasm/releases/tag/v${版本}`
 const 折叠的目录 = new Set()
 
 let 已安排 = false
