@@ -24,7 +24,7 @@ try {
   const 页 = await 浏览器.newPage()
   const 页面错误 = []
   页.on('pageerror', (错误) => 页面错误.push(错误.message))
-  页.on('console', (消息) => process.env.DEBUG_DEMO && console.log('[page]', 消息.text()))
+  页.on('console', (消息) => (process.env.DEBUG_DEMO || 消息.type() === 'error') && console.log('[page]', 消息.type(), 消息.text()))
   await 页.goto(地址)
   await 页.waitForSelector('#status[data-ready="true"]', { timeout: 120000 })
 
@@ -190,17 +190,18 @@ try {
     )
     编辑器.focus()
     编辑器.setPosition({ lineNumber: 末行 + 2, column: 'probe = joi'.length + 1 })
-    编辑器.trigger('test', 'editor.action.triggerSuggest', null)
-    for (let 次 = 0; 次 < 100; 次++) {
+    // 补全请求可能排在编辑引起的重新检查之后；没出现建议时每 5 秒重新触发一次，最多等 60 秒。
+    for (let 次 = 0; 次 < 600; 次++) {
+      if (次 % 50 === 0) 编辑器.trigger('test', 'editor.action.triggerSuggest', null)
       const 标签 = [...document.querySelectorAll('.suggest-widget .monaco-list-row .label-name')].map(
         (元素) => 元素.textContent,
       )
       if (标签.length > 0) return 标签
       await new Promise((r) => setTimeout(r, 100))
     }
-    return []
+    return { 只读: 编辑器.getOption(monaco.editor.EditorOption.readOnly), 状态: document.getElementById('status').textContent, 建议框: document.querySelector('.suggest-widget')?.textContent ?? null }
   })
-  assert.ok(建议.includes('joinV'), JSON.stringify(建议))
+  assert.ok(Array.isArray(建议) && 建议.includes('joinV'), JSON.stringify(建议))
   结果.push('补全')
 
   // 求值栏：在当前模块的上下文里规约表达式。
