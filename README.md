@@ -248,10 +248,10 @@ pnpm run test:playground
 
 `dev`、`main` 的推送和指向 `main` 的 PR 会从固定源码构建，执行类型检查、Node 与 Chromium 测试（包括游乐场），并生成 npm 安装包和游乐场站点。测试报告和安装包保存在 Actions artifacts 中。
 
-- `dev`：检查通过后上传开发版游乐场，随后部署到 `/dev/`。
+- `dev`：检查通过后上传开发版游乐场，随后部署到 `/dev/`，和版本号无关。版本号不能低于已发布的最高版本，写错了在 `dev` 上就会失败。
 - `main`：每次推送都必须带一个新版本：`packages/core/package.json` 的版本要比已有的 `v*` 标签都新，否则 CI 一开始就失败，避免改了代码却悄悄没有发布。检查通过后创建 `v<version>` 标签和 GitHub Release，附件为 npm 包 `lsby-idris2-wasm-<version>.tgz`、游乐场 `idris2-wasm-playground-<version>.zip` 和二者的 `SHA256SUMS`，随后把这个 zip 部署到 `/main/`。重跑已发布版本的工作流（标签指向同一提交）时不算重复，保留已有的 Release。指向 `main` 的 PR 也做同样的版本检查。
 
-部署由单独的工作流 [pages.yml](https://github.com/lsby/idris2-wasm/blob/main/.github/workflows/pages.yml) 完成：CI 在 `main` 或 `dev` 上通过后，它取最新正式 Release 的游乐场和 `dev` 最近一次通过的构建（保留 90 天），拼成整个站点再部署，因为 Pages 每次部署都整体替换。也可以手动运行它重新部署。游乐场的运行时放在 `idris2-wasm/<version>/`（开发版是 `idris2-wasm/dev-<提交>/`）下，更新后浏览器不会把缓存里的旧运行时配给新页面。
+部署由单独的工作流 [pages.yml](https://github.com/lsby/idris2-wasm/blob/main/.github/workflows/pages.yml) 完成：CI 在 `main` 或 `dev` 上通过后，它取最新正式 Release 的游乐场作为 `/main/`，拼成整个站点再部署，因为 Pages 每次部署都整体替换。`/dev/` 只在有更新的 `dev` 构建时替换，否则从线上站点的 `preview-builds/` 原样取回上次部署存下的 zip 并核对 sha256，所以 `dev` 构建 artifact 过期也不影响。任何下载或校验出错都让部署失败，线上站点保持原样。也可以手动运行它重新部署。游乐场的运行时放在 `idris2-wasm/<version>/`（开发版是 `idris2-wasm/dev-<提交>/`）下，更新后浏览器不会把缓存里的旧运行时配给新页面。
 
 例如更新补丁版本：
 

@@ -2,8 +2,10 @@ name: Deploy playground
 
 # CI 在 main 或 dev 上通过后，重新拼出整个 Pages 站点并部署（Pages 每次部署都整体替换）：
 #   /main/  最新正式 Release 附带的游乐场 zip
-#   /dev/   dev 分支最近一次通过 CI 的游乐场构建（artifact playground-dev，保留 90 天）
+#   /dev/   由 dev 触发时用那次 CI 的构建；否则把线上现有的 /dev/ 原样取回（见 prepare-dev.mjs），
+#           所以 dev 的构建 artifact 过期也不影响
 #   /       跳转到 /main/
+# 下载或校验出错时部署失败，线上站点保持原样，不会被说明页顶替。
 # workflow_run 在默认分支（main）上运行，所以 dev 的更新也满足 github-pages 环境只允许 main 部署的规则。
 on:
   workflow_run:
@@ -15,6 +17,7 @@ on:
 permissions:
   contents: read
   actions: read
+  deployments: read
   pages: write
   id-token: write
 
@@ -29,6 +32,7 @@ defaults:
 jobs:
   # 拼站点和部署分成两个作业（GitHub 推荐的做法）：部署作业在上传作业结束后才读取 artifact。
   assemble:
+    name: Assemble site
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
@@ -45,43 +49,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')
+          # 最新一个带游乐场 zip 的正式 Release；还没有时 /main/ 放说明页。下载出错会让部署失败。
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false and .prerelease == false and any(.assets[]; .name | test("^idris2-wasm-playground-.*[.]zip$"))) | .tag_name')
+          tag=${tags%%$'\n'*}
           if [[ -z "$tag" ]]; then
-            echo 'No release yet'
+            echo 'No release with a playground yet'
             exit 0
           fi
           mkdir -p "$RUNNER_TEMP/main"
-          if gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'idris2-wasm-playground-*.zip' --dir "$RUNNER_TEMP/main"; then
-            zip=("$RUNNER_TEMP"/main/*.zip)
-            echo "Release $tag: ${zip[0]}"
-            echo "zip=${zip[0]}" >> "$GITHUB_OUTPUT"
-          else
-            echo "Release $tag has no playground zip"
-          fi
-      - name: Download the latest dev playground
-        id: dev
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'idris2-wasm-playground-*.zip' --dir "$RUNNER_TEMP/main"
+          zip=("$RUNNER_TEMP"/main/*.zip)
+          echo "Release $tag: ${zip[0]}"
+          echo "zip=${zip[0]}" >> "$GITHUB_OUTPUT"
+      - name: Select the dev playground
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch dev --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          if [[ -z "$run" ]]; then
-            echo 'No successful dev run'
-            exit 0
-          fi
-          if gh run download "$run" --repo "$GITHUB_REPOSITORY" --name playground-dev --dir "$RUNNER_TEMP/dev"; then
-            echo "Dev run $run"
-            echo "dir=$RUNNER_TEMP/dev" >> "$GITHUB_OUTPUT"
-          else
-            echo "Dev run $run has no playground artifact (expired?)"
-          fi
+        run: node packages/playground/scripts/prepare-dev.mjs "$RUNNER_TEMP/dev"
       - name: Assemble the site
         env:
           MAIN_ZIP: ${{ steps.main.outputs.zip }}
-          DEV_DIR: ${{ steps.dev.outputs.dir }}
         run: |
-          args=()
+          args=(--deployment "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --dev "$RUNNER_TEMP/dev")
           if [[ -n "$MAIN_ZIP" ]]; then args+=(--main "$MAIN_ZIP"); fi
-          if [[ -n "$DEV_DIR" ]]; then args+=(--dev "$DEV_DIR"); fi
           bash packages/playground/scripts/assemble-pages.sh "$RUNNER_TEMP/site" "${args[@]}"
       # 名字带重跑次数：重跑时不会和上一次的 artifact 重名。
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
@@ -89,7 +78,9 @@ jobs:
           name: github-pages-${{ github.run_attempt }}
           path: ${{ runner.temp }}/site
 
+  # prepare-dev.mjs 靠这个作业名认出带 preview-builds 的部署，改名时要一起改。
   deploy:
+    name: Deploy site
     needs: assemble
     runs-on: ubuntu-22.04
     timeout-minutes: 10
