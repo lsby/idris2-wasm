@@ -203,6 +203,14 @@ try {
   assert.ok(建议.includes('joinV'), JSON.stringify(建议))
   结果.push('补全')
 
+  // 求值栏：在当前模块的上下文里规约表达式。
+  await 页.keyboard.press('Escape')
+  await 页.fill('#expr', 'joinV [1, 2] [3]')
+  await 页.click('#eval button')
+  await 页.waitForSelector('#eval-output div', { timeout: 60000 })
+  assert.equal(await 页.textContent('#eval-output div'), '> joinV [1, 2] [3]\n[1, 2, 3] : Vect 3 Integer')
+  结果.push('求值')
+
   assert.deepEqual(页面错误, [])
   console.log(JSON.stringify({ Monaco演示: 结果 }))
 } finally {

@@ -2,6 +2,8 @@
 
 将 Idris 2 官方文件检查流程编译到 WebAssembly，通过 Chez Scheme 的便携字节码运行。Node.js 接口接收 Idris 源文件，返回检查结果和诊断；运行时与标准库随包提供，不需要本机安装 Idris 或 Chez。
 
+在线试用：[lsby.github.io/idris2-wasm](https://lsby.github.io/idris2-wasm/)，一个完全在浏览器里运行的 Idris 编辑器（检查、悬停、跳转、代码操作、补全和求值）。
+
 当前版本使用 Idris 2 **0.8.0**、Chez Scheme **10.4.1** 和 Emscripten **4.0.22**。精确源码提交和产物摘要记录在发行包的 `dist/build-info.json`。
 
 ## 安装与使用
@@ -124,6 +126,16 @@ let items = await session.complete('Main.idr', position)
 - Idris 做不到时（例如光标处的变量不能拆分）Promise 拒绝，消息来自 Idris。
 - 补全给出当前声明里光标之前的局部变量，以及对当前模块可见的全局名字；支持带命名空间的前缀，如 `Vect.le`。补全使用最近一次加载的状态，不会因为正在输入的未完成代码而重新检查。
 
+#### 求值
+
+与在 Idris REPL 里输入一个表达式相同：在模块的上下文里检查并规约，返回结果和类型。模块里的名字（包括未导出的）和它导入的名字都可以用。只做编译期规约，不执行 IO：
+
+```js
+let { value, type } = await session.evaluate('Main.idr', 'joinV [1, 2] [3]')
+// value.text: '[1, 2, 3]'，type.text: 'Vect 3 Integer'（都是 RichText）
+```
+
+表达式不能通过解析或类型检查时 Promise 拒绝，消息来自 Idris。不终止的规约会触发会话的限时，实例被丢弃后自动重启。
 `accepted` 遵循 Idris 原有检查行为，包含洞和 `believe_me` 的代码可以通过。需要全函数检查时，在 Idris 源码中使用 `%default total`。
 
 ## 浏览器
@@ -159,6 +171,7 @@ let { diagnostics } = await session.load('Main.idr')
 - 悬停显示类型和文档（局部变量显示依赖模式匹配收窄后的类型；关键字显示一句说明，`module`/`import` 后的模块名显示模块），跳转到定义（包括随包附带源码的 Prelude 和 base），来自 Idris 的语义高亮。
 - 补全：局部变量、可见的全局名字（带类型）、关键字，输入 `.` 时按命名空间补全。
 - 代码操作（快速修复）：光标在子句左侧的变量上时拆分情况；在类型声明的名字上时生成定义或补子句；在洞上时表达式搜索填洞、用构造器细化、提取引理、改写为 case/with 块。客户端支持延迟计算（`codeAction/resolve`）时，列表即时返回，选中后才运行 Idris。
+- 求值：自定义请求 `idris2/evaluate`，参数 `{ textDocument: { uri }, expression }`，返回 `{ value, type }`（纯文本），在该文档所在模块的上下文里规约表达式。
 
 ### Node（任何支持 LSP 的编辑器）
 
@@ -188,9 +201,9 @@ startBrowserLanguageServer(channel.port1, { rootUri: 'file:///project/', files: 
 
 浏览器里没有磁盘可读，项目文件通过 `files` 传入。需要的页面条件与上文的常驻会话相同（跨源隔离）。
 
-### Monaco 演示
+### 游乐场（Monaco）
 
-[packages/playground](https://github.com/lsby/idris2-wasm/tree/main/packages/playground) 是一个完整的浏览器编辑器：Monaco 内置的 LSP 客户端直接连接上面的浏览器服务器，没有额外的适配代码。
+[packages/playground](https://github.com/lsby/idris2-wasm/tree/main/packages/playground) 是一个完整的浏览器编辑器：Monaco 内置的 LSP 客户端直接连接上面的浏览器服务器。主分支每次通过 CI 后自动部署到 [lsby.github.io/idris2-wasm](https://lsby.github.io/idris2-wasm/)。GitHub Pages 不能设置响应头，页面首次打开时注册一个 service worker 补上跨源隔离所需的 COOP/COEP 头，然后刷新一次。本地运行：
 
 ```sh
 pnpm install
@@ -198,7 +211,7 @@ pnpm run build:ts
 pnpm run dev:playground
 ```
 
-演示里可以把鼠标放到依赖模式匹配收窄的变量上看类型，按 F12 跨文件跳转或跳进 Prelude 源码，看洞的目标类型，改出类型错误，按 Ctrl+. 拆分情况、自动填洞或生成定义，以及输入时的补全。
+演示里可以把鼠标放到依赖模式匹配收窄的变量上看类型，按 F12 跨文件跳转或跳进 Prelude 源码，看洞的目标类型，改出类型错误，按 Ctrl+. 拆分情况、自动填洞或生成定义，输入时的补全，以及在底部求值栏里规约表达式。
 
 ## 从源码构建
 
@@ -215,7 +228,7 @@ pnpm test
 pnpm --filter @lsby/idris2-wasm exec playwright install --with-deps chromium
 pnpm run test:browser
 pnpm run test:playground
-pnpm --filter @lsby/idris2-wasm pack
+(cd packages/core && pnpm pack --pack-destination ../../release)
 ```
 
 构建脚本按 `uname -m` 选择原生 Chez 宿主：x86-64 用 `ta6le`，arm64 用 `tarm64le`。宿主只用于自举 Idris 和交叉编译，生成的 Wasm 产物与宿主架构无关。构建脚本从固定提交获取源码，编译带线程的原生 Chez，再 bootstrap Idris 并生成检查器 Scheme 源码，随后交叉编译为 `tpb32l` 启动文件，最终链接到 Wasm。构建目录放在 Linux 文件系统中。Windows 用户可在 PowerShell 中运行 Node 接口，源码构建则通过 WSL 执行。首次源码构建需要较长时间；运行已有发行包无需执行这些构建步骤。
@@ -224,7 +237,7 @@ pnpm --filter @lsby/idris2-wasm pack
 
 ## 测试
 
-测试包含向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口还检查路径、限时和并发隔离。常驻会话测试覆盖多模块增量加载、依赖错误定位、文件删除、重启恢复、请求排队与超时，悬停、跳转定义、洞和语义高亮查询，以及交互式编辑和补全。LSP 测试以子进程运行 `idris2-wasm-lsp --stdio`，用官方 JSON-RPC 客户端验证诊断、增量同步、悬停、跳转、语义高亮、代码操作和补全，包括非 ASCII 行的 UTF-16 位置换算。浏览器测试通过本地服务执行相同的语言案例，并通过 browser 入口验证常驻会话（含超过通道容量的分块传输），阻止外部请求。Monaco 演示的端到端测试（`pnpm run test:playground`）在 Chromium 中经 Monaco 内置 LSP 客户端验证诊断、悬停、跨文件跳转和跳转到标准库源码、语义高亮、代码操作（延迟计算）和补全。
+测试包含向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口还检查路径、限时和并发隔离。常驻会话测试覆盖多模块增量加载、依赖错误定位、文件删除、重启恢复、请求排队与超时，悬停、跳转定义、洞和语义高亮查询，交互式编辑、补全和求值。LSP 测试以子进程运行 `idris2-wasm-lsp --stdio`，用官方 JSON-RPC 客户端验证诊断、增量同步、悬停、跳转、语义高亮、代码操作和补全，包括非 ASCII 行的 UTF-16 位置换算。浏览器测试通过本地服务执行相同的语言案例，并通过 browser 入口验证常驻会话（含超过通道容量的分块传输），阻止外部请求。Monaco 演示的端到端测试（`pnpm run test:playground`）在 Chromium 中经 Monaco 内置 LSP 客户端验证诊断、悬停、跨文件跳转和跳转到标准库源码、语义高亮、代码操作（延迟计算）和补全。
 
 检查器入口位于 [checker/Checker.idr](https://github.com/lsby/idris2-wasm/blob/main/packages/core/checker/Checker.idr)。一次性检查调用官方 `Idris.ModTree.buildDeps`；常驻模式用同一模块的公开函数（`getBuildMods`、`buildMods`、`ProcessIdr.process`）组合加载流程，省去 `buildDeps` 成功后把入口 TTC 连同全部导入重新读回的步骤，检查结果相同。Idris 本身的源码未作任何修改。构建细节和 Chez 的 FFI 修补代码见 [构建说明](https://github.com/lsby/idris2-wasm/blob/main/packages/core/scripts/README.md)。
 

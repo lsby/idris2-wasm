@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <title>idris2-wasm · Monaco</title>
+    <title>idris2-wasm playground</title>
     <style>
       html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; background: #1e1e1e; color: #ccc; }
       body { display: flex; flex-direction: column; }
@@ -11,11 +11,23 @@
       #tabs button.active { color: #fff; background: #1e1e1e; }
       #editor { flex: 1; min-height: 0; }
       #status { padding: 4px 10px; font-size: 12px; background: #007acc; color: #fff; }
+      #eval { display: flex; gap: 8px; padding: 6px 10px; background: #252526; border-top: 1px solid #333; }
+      #eval input { flex: 1; background: #1e1e1e; color: #ddd; border: 1px solid #3c3c3c; padding: 4px 8px; font: 13px ui-monospace, monospace; }
+      #eval button { background: #0e639c; color: #fff; border: 0; padding: 4px 12px; cursor: pointer; font: inherit; }
+      #eval-output { margin: 0; max-height: 9em; overflow: auto; padding: 0 10px; background: #252526; font: 13px ui-monospace, monospace; white-space: pre-wrap; }
+      #eval-output div { padding: 3px 0; border-bottom: 1px solid #2d2d2d; }
+      #eval-output .expr { color: #888; }
+      #eval-output .error { color: #f48771; }
     </style>
   </head>
   <body>
     <div id="tabs"></div>
     <div id="editor"></div>
+    <form id="eval">
+      <input id="expr" autocomplete="off" spellcheck="false" placeholder="在当前模块里求值一个表达式，例如 joinV [1, 2] [3]" />
+      <button type="submit">求值</button>
+    </form>
+    <pre id="eval-output"></pre>
     <div id="status">启动 Idris…</div>
     <script type="module" src="/src/main.js"></script>
   </body>

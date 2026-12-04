@@ -9,16 +9,48 @@ self.MonacoEnvironment = { getWorker: () => new editorWorker() }
 const 根 = 'file:///project/'
 const 状态 = document.getElementById('status')
 
+// 静态托管（GitHub Pages）没有跨源隔离响应头：注册补头的 service worker 后刷新一次。
+if (globalThis.crossOriginIsolated !== true) {
+  状态.textContent = '正在启用跨源隔离…'
+  if ('serviceWorker' in navigator && sessionStorage.getItem('coi-reloaded') === null) {
+    await navigator.serviceWorker.register(new URL('coi-serviceworker.js', document.baseURI))
+    await navigator.serviceWorker.ready
+    sessionStorage.setItem('coi-reloaded', '1')
+    location.reload()
+  } else 状态.textContent = '浏览器不支持跨源隔离，无法运行 Idris'
+  await new Promise(() => {})
+}
+sessionStorage.removeItem('coi-reloaded')
+
+// 构建产物把运行资源放在 idris2-wasm/ 下；开发时用包里的 dist/。
+const 发行目录 = import.meta.env.DEV ? {} : { distUrl: new URL('idris2-wasm/', document.baseURI).href }
+
 // 语言服务器在本页面线程，Idris 在它自己的 Web Worker 里；编辑器用 Monaco 内置的 LSP 客户端，
 // 两端通过 MessageChannel 说标准 LSP。浏览器里没有磁盘，项目文件通过 files 交给服务器。
 const 服务器通道 = new MessageChannel()
 const 客户端通道 = new MessageChannel()
-startBrowserLanguageServer(服务器通道.port1, { rootUri: 根, files })
+startBrowserLanguageServer(服务器通道.port1, { rootUri: 根, files, ...发行目录 })
 
 // 中间转发一层：跳转到标准库定义时，目标是发行包里的源码 URL。Monaco 的 LSP 客户端只接受
 // 已有模型的目标，所以在把结果交给客户端之前先取回源码、建好只读模型。按顺序转发。
 let 转发 = Promise.resolve()
+// 页面自己发给服务器的请求（求值）用字符串 id，回复不转给 Monaco。
+const 待回复 = new Map()
+let 请求序号 = 0
+function 请求服务器(method, params) {
+  const id = `playground-${++请求序号}`
+  return new Promise((完成) => {
+    待回复.set(id, 完成)
+    服务器通道.port2.postMessage({ jsonrpc: '2.0', id, method, params })
+  })
+}
 服务器通道.port2.onmessage = (事件) => {
+  const 回复 = 待回复.get(事件.data?.id)
+  if (回复) {
+    待回复.delete(事件.data.id)
+    回复(事件.data)
+    return
+  }
   转发 = 转发.then(async () => {
     await 准备库文件(事件.data)
     客户端通道.port1.postMessage(事件.data)
@@ -133,5 +165,30 @@ monaco.editor.onDidChangeMarkers(() => {
 })
 for (const 模 of 模型.values()) 模.onDidChangeContent(() => (状态.textContent = '检查中…'))
 状态.textContent = '加载标准库并检查…'
+
+// 求值栏：idris2/evaluate 请求，在当前项目文件的上下文里规约表达式（与 Idris REPL 相同）。
+const 求值输出 = document.getElementById('eval-output')
+document.getElementById('eval').addEventListener('submit', async (事件) => {
+  事件.preventDefault()
+  const 输入 = document.getElementById('expr')
+  const 表达式 = 输入.value.trim()
+  if (表达式 === '') return
+  const 当前 = 编辑器.getModel()
+  const 文件 = [...模型.values()].includes(当前) ? 当前 : 模型.get('Main.idr')
+  const 回复 = await 请求服务器('idris2/evaluate', { textDocument: { uri: 文件.uri.toString(true) }, expression: 表达式 })
+  const 行 = document.createElement('div')
+  const 输入行 = document.createElement('span')
+  输入行.className = 'expr'
+  输入行.textContent = `> ${表达式}\n`
+  const 结果行 = document.createElement('span')
+  if (回复.error) {
+    结果行.className = 'error'
+    结果行.textContent = 回复.error.message
+  } else {
+    结果行.textContent = 回复.result.type === null ? 回复.result.value : `${回复.result.value} : ${回复.result.type}`
+  }
+  行.append(输入行, 结果行)
+  求值输出.prepend(行)
+})
 
 window.idrisDemo = { monaco, 编辑器, 模型 }

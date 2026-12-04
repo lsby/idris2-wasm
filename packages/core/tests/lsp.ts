@@ -130,6 +130,16 @@ try {
   assert.equal(await 悬停于(3, '标签 '.length), 'null')
   LSP结果.push('悬停：关键字、模块名与原始类型')
 
+  // 求值（自定义请求 idris2/evaluate）。
+  assert.deepEqual(
+    await 连接.sendRequest('idris2/evaluate', { textDocument: { uri: 主地址 }, expression: 'helper 2' }),
+    { value: '3', type: 'Nat' },
+  )
+  await assert.rejects(
+    连接.sendRequest('idris2/evaluate', { textDocument: { uri: 主地址 }, expression: 'helper "x"' }),
+  )
+  LSP结果.push('求值请求')
+
   // 跳转到未打开、从磁盘读入的依赖文件，落在名字上而不是文档注释上。
   let 定义 = (await 连接.sendRequest('textDocument/definition', {
     textDocument: { uri: 主地址 },

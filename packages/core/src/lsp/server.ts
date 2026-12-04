@@ -14,6 +14,9 @@ import {
   type InitializeResult,
   type Location,
   type Range,
+  ResponseError,
+  ErrorCodes,
+  LSPErrorCodes,
   SemanticTokensBuilder,
   type TextEdit,
   TextDocumentSyncKind,
@@ -47,6 +50,11 @@ export type LanguageServerOptions = {
     read: (path: string) => Promise<string>
   }
 }
+
+/** Parameters of the `idris2/evaluate` request. */
+export type EvaluateParams = { textDocument: { uri: string }; expression: string }
+/** Result of the `idris2/evaluate` request: the normal form and its type, as plain text. */
+export type EvaluateResult = { value: string; type: string | null }
 
 /** 语义高亮的图例；顺序即编号。 */
 export const tokenTypes = ['type', 'function', 'enumMember', 'parameter', 'keyword', 'comment', 'namespace']
@@ -621,6 +629,19 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     type: CompletionItemKind.Class,
     constructor: CompletionItemKind.Constructor,
   }
+
+  // 求值（自定义请求）：在文档所在模块的上下文里规约一个表达式，与 Idris REPL 相同。
+  connection.onRequest('idris2/evaluate', async (参数: EvaluateParams): Promise<EvaluateResult> => {
+    let 相对路径 = 路径(参数.textDocument.uri)
+    if (相对路径 === null || 内容.has(相对路径) === false)
+      throw new ResponseError(ErrorCodes.InvalidParams, 'Unknown document')
+    try {
+      let 结果 = await 会话.evaluate(相对路径, 参数.expression)
+      return { value: 结果.value.text, type: 结果.type?.text ?? null }
+    } catch (错误) {
+      throw new ResponseError(LSPErrorCodes.RequestFailed, 错误 instanceof Error ? 错误.message : String(错误))
+    }
+  })
 
   connection.onCompletion(async (参数): Promise<CompletionItem[]> => {
     let 文件 = 路径(参数.textDocument.uri)

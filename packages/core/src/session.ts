@@ -2,6 +2,7 @@
 import { 创建发送器, 创建通道, type 通道消息 } from './channel.js'
 import {
   type DefinitionTarget,
+  type EvalResult,
   type HoleInfo,
   type HoverInfo,
   type SemanticToken,
@@ -312,6 +313,19 @@ export class IdrisSession {
     let 洞 = this.#取洞(file, position)
     let [结果] = await this.#编辑(file, [`(:make-with ${转义(file)} ${position.line} ${转义(洞.名字)})`])
     return [替换行(this.#文本(file), position.line, 文本行(结果))]
+  }
+
+  /**
+   * Evaluate an expression in the context of `file`, like typing it at Idris's REPL: the
+   * expression is type checked and normalised (compile-time evaluation; IO actions are not run).
+   * Names from the module, including private ones, and from its imports are in scope.
+   * Rejects with Idris's message when the expression does not parse or check.
+   */
+  async evaluate(file: string, expression: string): Promise<EvalResult> {
+    // 请求是一行文本；表达式里的换行换成空格。
+    let 单行 = expression.replace(/\r?\n/g, ' ').trim()
+    if (单行 === '') throw new Error('Expected an expression')
+    return (await this.#查询(file, `(:eval ${转义(file)} ${转义(单行)})`)) as EvalResult
   }
 
   /**

@@ -49,6 +49,9 @@ export type DefinitionTarget = {
   librarySource: string | null
 }
 
+/** The result of evaluating an expression: its normal form and type, as Idris's REPL shows them. */
+export type EvalResult = { value: RichText; type: RichText | null }
+
 export type HoleInfo = {
   name: string
   location: DiagnosticLocation | null

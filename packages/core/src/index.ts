@@ -17,6 +17,7 @@ export type {
   SourcePosition,
   SourceRange,
   CompletionEntry,
+  EvalResult,
   CompletionKind,
 } from './query-types.js'
 export type { SourceEdit } from './edits.js'

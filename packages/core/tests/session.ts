@@ -144,6 +144,17 @@ assert.equal(库定义[0]?.location?.file, null)
 assert.equal(库定义[0]?.librarySource, 'src/base-0.8.0/Data/Vect.idr')
 会话结果.push('跳转到定义（名字范围；库定义给出发行包里的源码）')
 
+// 求值：模块里的名字（包括未导出的 double）和导入的名字都可用，只规约不执行。
+let 求值 = await 会话.evaluate('Query.idr', 'double 21')
+assert.deepEqual([求值.value.text, 求值.type?.text], ['42', 'Nat'])
+assert.equal(求值.type?.spans[0]?.kind, 'type')
+let 拼接 = await 会话.evaluate('Query.idr', 'joinV [1, 2]\n  [3]')
+assert.deepEqual([拼接.value.text, 拼接.type?.text], ['[1, 2, 3]', 'Vect 3 Integer'])
+await assert.rejects(会话.evaluate('Query.idr', 'double "x"'), /Mismatch|String/)
+await assert.rejects(会话.evaluate('Query.idr', ':t double'), /Expected an expression/)
+await assert.rejects(会话.evaluate('Query.idr', '   '), /Expected an expression/)
+会话结果.push('求值表达式')
+
 let 洞 = await 会话.holes('Query.idr')
 assert.equal(洞.length, 1)
 assert.equal(洞[0]?.name, 'Query.rest')

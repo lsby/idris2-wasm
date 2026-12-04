@@ -543,6 +543,31 @@ runEdit cmd = do
 userName : String -> Name
 userName str = UN (Basic str)
 
+-- 求值 -------------------------------------------------------------------
+-- 与 REPL 输入一个表达式相同（:eval，NormaliseAll）：在已加载模块的上下文里检查并规约，
+-- 返回规约后的值和类型。只做规约，不执行 IO。
+
+evalJson : {auto c : Ref Ctxt Defs} ->
+           {auto s : Ref Syn SyntaxInfo} ->
+           {auto m : Ref MD Metadata} ->
+           {auto u : Ref UST UState} ->
+           {auto o : Ref ROpts REPLOpts} ->
+           String -> Core String
+evalJson input = do
+  Right (Just (Eval itm)) <- pure (parseRepl input)
+    | Left err => throw err
+    | _ => throw (GenericMsg EmptyFC "Expected an expression")
+  opts <- get ROpts
+  put ROpts ({ evalMode := NormaliseAll, showTypes := True } opts)
+  result <- catch (process (Eval itm)) (\err => do put ROpts opts; throw err)
+  put ROpts opts
+  case result of
+    Evaluated value ty =>
+      pure $ "{\"value\":" ++ richJson syntaxSpan (pretty value)
+          ++ ",\"type\":" ++ maybe "null" (richJson syntaxSpan . pretty) ty ++ "}"
+    REPLError doc => throw (GenericMsg EmptyFC (plainText doc))
+    _ => throw (GenericMsg EmptyFC "Unexpected evaluation result")
+
 -- 补全 -------------------------------------------------------------------
 
 nameKind : Def -> String
@@ -680,6 +705,9 @@ runCommand (SExpList [SymbolAtom "expr-search", StringAtom file, IntegerAtom lin
   requireLoaded file
   runEdit (ExprSearch False (cast line) (userName name) [])
 runCommand (SExpList [SymbolAtom "expr-search-next"]) = runEdit ExprSearchNext
+runCommand (SExpList [SymbolAtom "eval", StringAtom file, StringAtom input]) = do
+  requireLoaded file
+  okWith <$> evalJson input
 runCommand (SExpList [SymbolAtom "generate-def", StringAtom file, IntegerAtom line, StringAtom name]) = do
   requireLoaded file
   runEdit (GenerateDef False (cast line) (userName name) 0)
