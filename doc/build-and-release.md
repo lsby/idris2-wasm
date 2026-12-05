@@ -9,7 +9,7 @@ sudo apt-get update
 sudo apt-get install --yes build-essential git python3 curl patch libgmp-dev zlib1g-dev
 pnpm install --frozen-lockfile --ignore-scripts
 export AXIOM_BUILD_ROOT=/tmp/idris2-wasm-build
-pnpm run build
+pnpm run build:all
 pnpm run check
 pnpm test
 pnpm --filter @lsby/idris2-wasm exec playwright install --with-deps chromium

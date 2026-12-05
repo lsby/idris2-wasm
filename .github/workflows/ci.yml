@@ -112,7 +112,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm run check
       - name: Build Idris and Chez Wasm from pinned sources
-        run: pnpm run build
+        run: pnpm run build:all
       - name: Test Node checker and C buffer calls
         run: pnpm test
       - name: Install Chromium

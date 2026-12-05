@@ -4,6 +4,7 @@ set -euo pipefail
 root=$(cd -- "${AXIOM_BUILD_ROOT:?请设置 AXIOM_BUILD_ROOT}" && pwd -P)
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 jobs=${AXIOM_JOBS:-4}
+source "$script_dir/log-helper.sh"
 EMSDK_QUIET=1 source "${EMSDK:?请设置 EMSDK}/emsdk_env.sh"
 trap 'printf "构建失败，请查看 %s 下的构建日志。\n" "$root" >&2' ERR
 
@@ -33,18 +34,22 @@ fi
 if [[ ! -f "$root/zlib-threaded/libz.a" ]]; then
   (
     cd "$root/zlib-threaded"
-    CFLAGS='-O2 -pthread' emconfigure ./configure --static > "$root/configure-zlib-threaded.log" 2>&1
-    emmake make -j"$jobs" > "$root/make-zlib-threaded.log" 2>&1
+    run_logged "$root/configure-zlib-threaded.log" "配置 zlib (Wasm)" \
+      env CFLAGS='-O2 -pthread' emconfigure ./configure --static
+    run_logged "$root/make-zlib-threaded.log" "编译 zlib (Wasm, $jobs 线程)" \
+      emmake make -j"$jobs"
   )
 fi
 
 cp "$script_dir/ffi-register.c" "$script_dir/ffi-decl.h" "$root/"
+printf '[%s] 编译 ffi-register.c -> ffi-register-threaded.o...\n' "$(date +%H:%M:%S)"
 emcc -O2 -pthread -I boot/tpb32l -I "$root/support/c" \
   -c "$root/ffi-register.c" -o "$root/ffi-register-threaded.o"
-./configure --emscripten --pbarch --threads --disable-x11 --empetite \
+run_logged "$root/configure-threaded.log" "配置 Chez Wasm 运行时" \
+  ./configure --emscripten --pbarch --threads --disable-x11 --empetite \
   CPPFLAGS="-include $root/ffi-decl.h -DCUSTOM_INIT=idris_wasm_init -I$root/zlib-threaded" \
   ZLIB="$root/zlib-threaded/libz.a" \
   LIBS="$root/ffi-register-threaded.o $root/libidris2_support-threaded.a" \
-  LDFLAGS='-sSTACK_SIZE=16777216 -sINITIAL_MEMORY=134217728' \
-  > "$root/configure-threaded.log" 2>&1
-make -j"$jobs" > "$root/make-threaded.log" 2>&1
+  LDFLAGS='-sSTACK_SIZE=16777216 -sINITIAL_MEMORY=134217728'
+run_logged "$root/make-threaded.log" "编译 Chez Wasm 运行时 ($jobs 线程)" \
+  make -j"$jobs"

@@ -8,6 +8,7 @@ output=${2:-runtime-threaded}
 
 cd "$root/chez"
 mkdir -p "$root/$output"
+printf '[%s] 链接 Wasm 产物: %s -> %s/chez.cjs...\n' "$(date +%H:%M:%S)" "$boot" "$output"
 emcc -O2 -g2 -pthread -o "$root/$output/chez.cjs" \
   em-tpb32l/boot/tpb32l/main.o em-tpb32l/boot/tpb32l/libkernel.a em-tpb32l/lz4/lib/liblz4.a \
   -sMODULARIZE=1 -sEXPORT_NAME=createChezChecker -sINVOKE_RUN=0 \

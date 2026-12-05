@@ -7,8 +7,10 @@
     "pnpm": ">=9"
   },
   "scripts": {
-    "build": "pnpm --filter @lsby/idris2-wasm build",
+    "fetch:toolchain": "pnpm --filter @lsby/idris2-wasm fetch:toolchain",
+    "build:wasm": "pnpm --filter @lsby/idris2-wasm build:wasm",
     "build:ts": "pnpm --filter @lsby/idris2-wasm build:ts",
+    "build:all": "pnpm --filter @lsby/idris2-wasm build:all",
     "check": "pnpm --filter @lsby/idris2-wasm check",
     "test": "pnpm --filter @lsby/idris2-wasm test",
     "test:browser": "pnpm --filter @lsby/idris2-wasm test:browser",
