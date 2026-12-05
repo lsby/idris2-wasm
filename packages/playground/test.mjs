@@ -9,7 +9,7 @@ const 演示目录 = fileURLToPath(new URL('.', import.meta.url))
 
 const 服务器 = await createServer({
   root: 演示目录,
-  configFile: new URL('vite.config.js', import.meta.url).pathname,
+  configFile: fileURLToPath(new URL('vite.config.js', import.meta.url)),
   logLevel: 'warn',
   server: { port: 0 },
 })
