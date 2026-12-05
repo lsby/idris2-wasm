@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { getSession } from '../../lib/index.js'
-import { 创建Node会话 } from '../../lib/node/session.js'
+import { getSession } from '@lsby/idris2-wasm'
+import { 创建Node会话 } from '@lsby/idris2-wasm/node/session'
 
 export let 会话结果: string[] = []
 export let 会话耗时: Record<string, number> = {}

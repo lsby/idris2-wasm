@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { check } from '../lib/index.js'
+import { check } from '@lsby/idris2-wasm'
 import { 验证案例列表, 预编译案例 } from './helpers/cases.js'
 import { 验证缓冲区 } from './suites/buffer.js'
 import { 接口边界结果 } from './suites/boundaries.js'

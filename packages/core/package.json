@@ -24,6 +24,10 @@
       "types": "./lib/lsp/browser.d.ts",
       "import": "./lib/lsp/browser.js"
     },
+    "./node/session": {
+      "types": "./lib/node/session.d.ts",
+      "import": "./lib/node/session.js"
+    },
     "./dist/*": "./dist/*"
   },
   "bin": {
@@ -46,7 +50,7 @@
     "build:wasm": "node tools/build-wasm.mjs",
     "build:ts": "node tools/require-wasm.mjs && tsc -p tsconfig.json",
     "build:all": "pnpm run build:wasm && pnpm run build:ts",
-    "check": "tsc -p tsconfig.json && tsc -p tsconfig.tests.json --noEmit",
+    "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "test": "pnpm run build:ts && tsx tests/node.ts",
     "test:browser": "tsx tests/browser.ts && tsx tests/browser-session.ts",
     "test:package": "node tools/test-package.mjs",

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { check, type CheckResult } from '../../lib/index.js'
+import { check, type CheckResult } from '@lsby/idris2-wasm'
 
 export let 功能结果: string[] = []
 

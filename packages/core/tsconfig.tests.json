@@ -1,5 +1,12 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "rootDir": ".", "noEmit": true },
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true,
+    "paths": {
+      "@lsby/idris2-wasm": ["./src/index.ts"],
+      "@lsby/idris2-wasm/node/session": ["./src/node/session.ts"]
+    }
+  },
   "include": ["tests/**/*.ts"]
 }
