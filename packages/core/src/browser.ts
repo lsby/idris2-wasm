@@ -3,7 +3,7 @@
 import { IdrisSession, type SessionOptions } from './session/session.js'
 
 export type { IdrisSession } from './session/session.js'
-export type { LoadResult, SessionOptions } from './session/session.js'
+export type { AnalyzeResult, LoadResult, SessionOptions, SessionTrace, SessionTraceRequest } from './session/session.js'
 export type {
   DefinitionTarget,
   HoleInfo,

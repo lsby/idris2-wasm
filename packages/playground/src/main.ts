@@ -20,7 +20,7 @@ import getWorkbenchServiceOverride from '@codingame/monaco-vscode-workbench-serv
 import { getSession } from '@lsby/idris2-wasm/browser'
 
 import { registerIdrisLanguageExtension } from './idris-extension'
-import { startIdrisLsp, type IdrisLspHandle } from './lsp-bridge'
+import { startIdrisLsp, timings, type IdrisLspHandle } from './lsp-bridge'
 import { registerPlaygroundExtension } from './playground-panel'
 import { readWorkspaceIdrisFiles, resetWorkspaceToSamples, setupVirtualFileSystem, WORKSPACE_ROOT } from './virtual-fs'
 
@@ -239,6 +239,7 @@ async function bootstrap(): Promise<void> {
   ;(window as unknown as Record<string, unknown>).idrisPlayground = {
     monaco,
     lsp: lspHandle,
+    timings,
     workspaceRoot: WORKSPACE_ROOT,
     openFile: (relPath: string) =>
       editorService.openEditor({

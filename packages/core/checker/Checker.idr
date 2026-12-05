@@ -38,6 +38,7 @@ import TTImp.Elab
 import TTImp.Elab.Check
 import TTImp.TTImp
 import Libraries.Text.PrettyPrint.Prettyprinter.Doc
+import Libraries.Data.NameMap
 import Libraries.Data.PosMap
 import Libraries.Data.WithDefault
 import Protocol.IDE.Decoration
@@ -639,17 +640,24 @@ completeJson pos prefixText = do
                             (names meta)
   locals <- traverse (localItem defs) (nubBy (\a, b => rootString (fst (snd a)) == rootString (fst (snd b)))
                                              (reverse localEntries))
-  all <- allNames (gamma defs)
-  let candidates = take 400 $ sortBy (compare `on` (length . rootString))
-                     (filter (\n => isUserName n && matchesPrefix qualifier root n
+  -- 名字取自 resolvedAs（全名 → 下标）。不用 allNames：它对每个下标查一次定义，会把标准库里
+  -- 还没解码的定义全部从 TTC 解码一遍，每次重新加载后的第一次补全因此要多花一秒以上。
+  -- 排序键（名字长度，下标）与原来按下标顺序再稳定排序的结果相同。
+  let indexed : List (Name, Int) = NameMap.toList (resolvedAs (gamma defs))
+  let wanted : Name -> Bool = \n => isUserName n && matchesPrefix qualifier root n
                                     && not (isPrefixOf "_" (rootString n))
-                                    && (operatorPrefix || not (isOperator (rootString n)))) all)
+                                    && (operatorPrefix || not (isOperator (rootString n)))
+  let candidates : List Name
+        = map fst $ take 400 $ sortBy (compare `on` sortKey) (filter (wanted . fst) indexed)
   globals <- traverse (globalItem defs) candidates
   let globalItems = take 200 (mapMaybe id globals)
   pure ("[" ++ joinBy "," (if isJust qualifier then globalItems else locals ++ globalItems) ++ "]")
   where
     startOf : NonEmptyFC -> FilePos
     startOf (_, start, _) = start
+
+    sortKey : (Name, Int) -> (Nat, Int)
+    sortKey (n, i) = (length (rootString n), i)
 
     localItem : Defs -> (NonEmptyFC, (Name, Nat, ClosedTerm)) -> Core String
     localItem defs ((_, start, _), (n, _, ty)) = do

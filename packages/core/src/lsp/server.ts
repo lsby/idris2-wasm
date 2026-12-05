@@ -25,7 +25,14 @@ import { TextDocument } from 'vscode-languageserver-textdocument'
 import { parseIpkg, resolveIpkgMainFile, type ProjectConfigResult } from '../shared/ipkg.js'
 import type { DiagnosticLocation } from '../shared/diagnostics.js'
 import { type SourceEdit, 位置上的词, 名字范围 } from '../shared/edits.js'
-import type { CompletionKind, RichText, SemanticTokenKind, SourcePosition, SourceRange } from '../shared/query-types.js'
+import type {
+  CompletionKind,
+  RichText,
+  SemanticToken,
+  SemanticTokenKind,
+  SourcePosition,
+  SourceRange,
+} from '../shared/query-types.js'
 import type { IdrisSession } from '../session/session.js'
 
 export type LanguageServerOptions = {
@@ -161,6 +168,16 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
   let 待检查 = new Set<string>()
   let 计时器: ReturnType<typeof setTimeout> | undefined
   let 检查中: Promise<void> = Promise.resolve()
+  // 每个文件最近一次检查时的源码和语义高亮。源码和当前内容相同就直接用，不必让 Idris 重新加载。
+  let 高亮缓存 = new Map<string, { 文本: string; 区间: SemanticToken[] }>()
+  // 有排定或正在进行的检查时，悬停和语义高亮先等它结束，而不是各自触发一次加载
+  // （否则一次编辑会让 Idris 把同一个文件加载两三遍，查询还要排在这些加载后面）。
+  let 有待检查 = false
+  let 轮次 = 0
+  let 等待空闲: (() => void)[] = []
+  function 空闲(): Promise<void> {
+    return 有待检查 === true ? new Promise((继续): void => void 等待空闲.push(继续)) : Promise.resolve()
+  }
 
   let 记录错误 = (错误: unknown): void => {
     connection.console.error(错误 instanceof Error ? (错误.stack ?? 错误.message) : String(错误))
@@ -292,18 +309,60 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
 
   // 检查 -----------------------------------------------------------------
 
-  // 先检查刚改动的文件，再检查其余打开的文档（它们可能导入了改动的文件）。
+  // 先检查刚改动的文件，再检查导入了它们（直接或间接）的已打开文档。没有导入关系的文档
+  // 诊断不会变，不再检查：每检查一个文件 Idris 都要整个重新加载一次。
   // 一轮中途出现新改动时放弃剩余部分，由新的一轮接手。
   function 安排检查(相对路径: string): void {
     待检查.delete(相对路径)
     待检查.add(相对路径)
+    有待检查 = true
     clearTimeout(计时器)
     计时器 = setTimeout((): void => {
-      let 目标 = [...待检查].reverse()
+      计时器 = undefined
+      let 改动 = [...待检查].reverse()
       待检查.clear()
-      for (let 文件 of 已打开.keys()) if (目标.includes(文件) === false) 目标.push(文件)
-      检查中 = 检查中.then((): Promise<void> => 依次检查(目标, 改动序号)).catch(记录错误)
+      let 目标 = [...改动, ...依赖者(改动)]
+      let 序号 = 改动序号
+      let 本轮 = ++轮次
+      检查中 = 检查中
+        .then((): Promise<void> => 依次检查(目标, 序号))
+        .catch(记录错误)
+        .finally((): void => {
+          // 之后又排定了新的一轮时，由那一轮结束时通知。
+          if (计时器 !== undefined || 本轮 !== 轮次) return
+          有待检查 = false
+          let 回调 = 等待空闲
+          等待空闲 = []
+          for (let 继续 of 回调) 继续()
+        })
     }, 延迟)
+  }
+
+  // 文件里 import 的工作区模块（按 sourcedir 对应到文件）。
+  function 导入文件(相对路径: string): string[] {
+    let 结果: string[] = []
+    for (let 匹配 of (内容.get(相对路径) ?? '').matchAll(/^\s*import\s+(?:public\s+)?([\p{L}\p{N}_'.]+)/gmu)) {
+      let 文件 = 工作区路径((匹配[1] ?? '').replace(/\./g, '/') + '.idr')
+      if (内容.has(文件) === true) 结果.push(文件)
+    }
+    return 结果
+  }
+
+  // 直接或间接导入了 改动 中某个文件的已打开文档。
+  function 依赖者(改动: string[]): string[] {
+    let 目标 = new Set(改动)
+    let 记忆 = new Map<string, boolean>()
+    let 依赖于 = (文件: string, 路上: Set<string>): boolean => {
+      if (目标.has(文件) === true) return true
+      let 已知 = 记忆.get(文件)
+      if (已知 !== undefined) return 已知
+      if (路上.has(文件) === true) return false
+      路上.add(文件)
+      let 结果 = 导入文件(文件).some((导入): boolean => 依赖于(导入, 路上))
+      记忆.set(文件, 结果)
+      return 结果
+    }
+    return [...已打开.keys()].filter((文件): boolean => 目标.has(文件) === false && 依赖于(文件, new Set()))
   }
 
   async function 依次检查(目标: string[], 序号: number): Promise<void> {
@@ -315,8 +374,10 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
   }
 
   async function 检查(入口: string, 序号: number): Promise<void> {
-    let 结果 = await 会话.load(会话路径(入口))
-    let 洞列表 = await 会话.holes(会话路径(入口))
+    // 加载、洞和语义高亮在会话里一次排队完成，中间不会插进别的请求或文件更新。
+    let 结果 = await 会话.analyze(会话路径(入口))
+    高亮缓存.set(入口, { 文本: 结果.text, 区间: 结果.highlight })
+    let 洞列表 = 结果.holes
     // 检查期间又有改动时，结果已经过时，等下一轮再发布。
     if (序号 !== 改动序号) return
     let 按文件 = new Map<string, LspDiagnostic[]>([[入口, []]])
@@ -502,6 +563,7 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
       已打开.delete(相对路径)
       待检查.delete(相对路径)
       诊断表.delete(相对路径)
+      高亮缓存.delete(相对路径)
       删除.push(相对路径)
     }
     if (删除.length === 0) return
@@ -523,6 +585,7 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     // 注释里没有类型信息，不必等 Idris（启动时它可能还在下载）。
     if (在注释里(相对路径, 参数.position)) return null
     try {
+      await 空闲()
       let 信息 = await 会话.typeAt(会话路径(相对路径), 会话位置(相对路径, 参数.position))
       if (信息 === null) return 语法悬停(相对路径, 参数.position)
       let 部分 = [富文本转Markdown(信息.type)]
@@ -575,6 +638,7 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     let 相对路径 = 路径(参数.textDocument.uri)
     if (相对路径 === null) return []
     try {
+      await 空闲()
       let 目标 = await 会话.definition(会话路径(相对路径), 会话位置(相对路径, 参数.position))
       let 结果: Location[] = []
       for (let 项 of 目标) {
@@ -609,13 +673,14 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     let 构建 = new SemanticTokensBuilder()
     if (相对路径 === null) return 构建.build()
     try {
-      let 区间 = await 会话.highlight(会话路径(相对路径))
+      let { 文本: 源码, 区间 } = await 当前高亮(相对路径)
+      let 源码行 = 源码.split('\n')
       // LSP 的语义标记不能跨行、不能重叠，并且要按位置排序。
       let 单行: { 行: number; 起: number; 止: number; 种类: number }[] = []
       for (let 项 of 区间) {
         let 种类 = 种类编号[项.kind]
         for (let 行 = 项.range.line - 1; 行 <= 项.range.endLine - 1; 行++) {
-          let 文本 = 行文本(相对路径, 行)
+          let 文本 = 源码行[行] ?? ''
           let 起 = 行 === 项.range.line - 1 ? 转UTF16(文本, 项.range.column - 1) : 0
           let 止 = 行 === 项.range.endLine - 1 ? 转UTF16(文本, 项.range.endColumn - 1) : 文本.length
           if (止 > 起) 单行.push({ 行, 起, 止, 种类 })
@@ -633,6 +698,17 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     }
     return 构建.build()
   })
+
+  // 优先用检查时缓存的高亮；内容已经变了就等正在排定的检查结束再取，最后才单独查询。
+  async function 当前高亮(相对路径: string): Promise<{ 文本: string; 区间: SemanticToken[] }> {
+    let 缓存 = 高亮缓存.get(相对路径)
+    if (缓存 !== undefined && 缓存.文本 === 内容.get(相对路径)) return 缓存
+    await 空闲()
+    缓存 = 高亮缓存.get(相对路径)
+    if (缓存 !== undefined && 缓存.文本 === 内容.get(相对路径)) return 缓存
+    let 文本 = 内容.get(相对路径) ?? ''
+    return { 文本, 区间: await 会话.highlight(会话路径(相对路径)) }
+  }
 
   // 代码操作 ---------------------------------------------------------------
   // 按光标处的内容列出 Idris 的交互式编辑。客户端支持延迟计算时只在选中后才运行 Idris

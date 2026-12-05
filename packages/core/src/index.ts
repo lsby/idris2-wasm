@@ -5,7 +5,7 @@ import { type Diagnostic, type DiagnosticLocation, 校验路径 } from './shared
 
 export type { Diagnostic, DiagnosticLocation } from './shared/diagnostics.js'
 export type { IdrisSession } from './session/session.js'
-export type { LoadResult, SessionOptions } from './session/session.js'
+export type { AnalyzeResult, LoadResult, SessionOptions, SessionTrace, SessionTraceRequest } from './session/session.js'
 export type {
   DefinitionTarget,
   HoleInfo,

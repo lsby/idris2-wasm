@@ -7,6 +7,27 @@ import {
   type EvaluateResult,
   type ProjectConfigResult,
 } from '@lsby/idris2-wasm/lsp/browser'
+import type { SessionTrace } from '@lsby/idris2-wasm/browser'
+
+/** 性能计时：LSP 请求从客户端发出到收到回答的耗时，以及会话里每个排队任务的等待和执行时间。 */
+export type TimingEntry =
+  | { kind: 'lsp'; at: number; method: string; ms: number }
+  | { kind: 'session'; at: number; trace: SessionTrace }
+
+const 计时上限 = 2000
+export const timings: TimingEntry[] = []
+function 记录计时(项: TimingEntry): void {
+  timings.push(项)
+  if (timings.length > 计时上限) timings.splice(0, timings.length - 计时上限)
+  if (localStorage.getItem('idris2-wasm-playground:trace') === '1') {
+    if (项.kind === 'lsp') console.debug(`[lsp] ${项.method} ${项.ms.toFixed(0)} ms`)
+    else {
+      let t = 项.trace
+      let 命令 = t.requests.map((r) => `${r.command} ${r.ms.toFixed(0)}`).join(', ')
+      console.debug(`[session] ${t.task} wait ${t.waitMs.toFixed(0)} run ${t.runMs.toFixed(0)} ms${命令 ? ` (${命令})` : ''}`)
+    }
+  }
+}
 
 export interface IdrisLspOptions {
   rootUri: string
@@ -60,7 +81,11 @@ export async function startIdrisLsp(options: IdrisLspOptions): Promise<IdrisLspH
     files: options.files,
     ...(options.distUrl ? { distUrl: options.distUrl } : {}),
     onDownloadProgress: options.onDownloadProgress,
+    onTrace: (trace) => 记录计时({ kind: 'session', at: performance.now(), trace }),
   })
+
+  // 客户端发出的请求：id → 方法与发出时间。
+  const 进行中 = new Map<number | string, { method: string; start: number }>()
 
   let forwardChain = Promise.resolve()
 
@@ -70,7 +95,18 @@ export async function startIdrisLsp(options: IdrisLspOptions): Promise<IdrisLspH
       console.error(data.params.message)
       options.onServerError?.(data.params.message.split('\n')[0])
     }
-    if (data?.method === 'textDocument/publishDiagnostics') {
+    const 回答 = event.data as { id?: number | string; method?: string } | undefined
+    if (回答?.id !== undefined && 回答.method === undefined) {
+      const 请求 = 进行中.get(回答.id)
+      if (请求 !== undefined) {
+        进行中.delete(回答.id)
+        记录计时({ kind: 'lsp', at: performance.now(), method: 请求.method, ms: performance.now() - 请求.start })
+      }
+    }
+    // 只算 .idr 的诊断：它们在 Idris 检查完之后才发布。.ipkg 的诊断由服务器直接根据文本算出，
+    // 打开第一个文件时就会发布，那时 Idris 可能还没开始下载。
+    const 诊断 = event.data as { method?: string; params?: { uri?: string } } | undefined
+    if (诊断?.method === 'textDocument/publishDiagnostics' && 诊断.params?.uri?.endsWith('.idr') === true) {
       options.onDiagnostics?.()
     }
     forwardChain = forwardChain.then(async () => {
@@ -80,6 +116,10 @@ export async function startIdrisLsp(options: IdrisLspOptions): Promise<IdrisLspH
   }
 
   clientChannel.port1.onmessage = (event) => {
+    const 请求 = event.data as { id?: number | string; method?: string } | undefined
+    if (请求?.id !== undefined && typeof 请求.method === 'string')
+      进行中.set(请求.id, { method: 请求.method, start: performance.now() })
+    else if (请求?.method === 'textDocument/didChange') 记录计时({ kind: 'lsp', at: performance.now(), method: 'didChange', ms: 0 })
     serverChannel.port2.postMessage(event.data)
   }
 

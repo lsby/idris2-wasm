@@ -29,6 +29,28 @@ export type SessionOptions = {
   startupTimeoutMs?: number
   /** Called while the browser worker downloads the runtime and standard library (bytes). */
   onDownloadProgress?: (progress: { loaded: number; total: number }) => void
+  /**
+   * Called after each queued task finishes, for profiling: how long it waited behind earlier
+   * tasks, how long it ran, and the Idris commands it sent with their durations.
+   */
+  onTrace?: (trace: SessionTrace) => void
+}
+
+export type AnalyzeResult = LoadResult & {
+  /** The entry's source that was checked; the holes and highlighting refer to it. */
+  text: string
+  holes: HoleInfo[]
+  highlight: SemanticToken[]
+}
+
+export type SessionTraceRequest = { command: string; ms: number }
+export type SessionTrace = {
+  /** start, setFiles, removeFiles, load, query, edit, complete, compile, restart, dispose */
+  task: string
+  waitMs: number
+  runMs: number
+  ok: boolean
+  requests: SessionTraceRequest[]
 }
 
 export type LoadResult = {
@@ -125,17 +147,20 @@ export class IdrisSession {
   /** 当前实例里加载的入口，以及加载后文件是否改动过。查询前据此决定是否自动重新加载。 */
   #已加载: string | null = null
   #已过期 = false
+  #追踪: SessionOptions['onTrace']
+  #当前命令: SessionTraceRequest[] | undefined
 
   constructor(启动: 启动工作线程, 选项: SessionOptions = {}) {
     this.#启动 = 启动
     this.#限时 = 校验限时(选项.timeoutMs ?? 30000, 'timeoutMs')
     this.#启动限时 = 校验限时(选项.startupTimeoutMs ?? 60000, 'startupTimeoutMs')
     this.#下载进度 = 选项.onDownloadProgress
+    this.#追踪 = 选项.onTrace
   }
 
   /** Start the instance now instead of on the first request. */
   async start(): Promise<void> {
-    await this.#排队(async (): Promise<void> => {
+    await this.#排队('start', async (): Promise<void> => {
       await this.#确保实例()
     })
   }
@@ -148,7 +173,7 @@ export class IdrisSession {
       if (路径.endsWith('.idr') === false || typeof 内容 !== 'string') throw new Error(`Invalid source file: ${路径}`)
       写入[路径] = 内容
     }
-    await this.#排队(async (): Promise<void> => {
+    await this.#排队('setFiles', async (): Promise<void> => {
       for (let [路径, 内容] of Object.entries(写入)) this.#文件.set(路径, 内容)
       this.#已过期 = true
       if (this.#实例 !== null) await this.#实例.发送({ kind: 'files', write: 写入, remove: [] })
@@ -157,7 +182,7 @@ export class IdrisSession {
 
   async removeFiles(paths: readonly string[]): Promise<void> {
     for (let 路径 of paths) 校验路径(路径)
-    await this.#排队(async (): Promise<void> => {
+    await this.#排队('removeFiles', async (): Promise<void> => {
       for (let 路径 of paths) this.#文件.delete(路径)
       this.#已过期 = true
       if (this.#实例 !== null) await this.#实例.发送({ kind: 'files', write: {}, remove: [...paths] })
@@ -167,7 +192,25 @@ export class IdrisSession {
   /** Type check a module and everything it imports. Unchanged imports are reused from the previous load. */
   async load(entry: string): Promise<LoadResult> {
     校验路径(entry)
-    return await this.#排队((): Promise<LoadResult> => this.#加载(entry))
+    return await this.#排队('load', (): Promise<LoadResult> => this.#加载(entry))
+  }
+
+  /**
+   * `load`, then the module's holes and semantic highlighting, as one queued task: no other
+   * request or file update runs in between, so the holes and highlighting describe exactly the
+   * text that was checked (`text`, the entry's source at the time of the load).
+   */
+  async analyze(entry: string): Promise<AnalyzeResult> {
+    校验路径(entry)
+    return await this.#排队('analyze', async (): Promise<AnalyzeResult> => {
+      let 结果 = await this.#加载(entry)
+      let text = this.#文本(entry)
+      let holes = this.#过滤洞(转换洞((await this.#请求('(:holes)')).result as Parameters<typeof 转换洞>[0]))
+      let highlight = 转换高亮(
+        (await this.#请求(`(:highlight ${转义(entry)})`)).result as Parameters<typeof 转换高亮>[0],
+      )
+      return { ...结果, text, holes, highlight }
+    })
   }
 
   /**
@@ -229,8 +272,11 @@ export class IdrisSession {
 
   /** Holes (`?name`) in the module, with their goal types and the variables in scope. */
   async holes(file: string): Promise<HoleInfo[]> {
-    let 全部 = 转换洞((await this.#查询(file, '(:holes)')) as Parameters<typeof 转换洞>[0])
-    // 定义检查失败时，Idris 会把该声明当作洞继续（错误恢复），它不对应源码里的 ?名字，去掉。
+    return this.#过滤洞(转换洞((await this.#查询(file, '(:holes)')) as Parameters<typeof 转换洞>[0]))
+  }
+
+  // 定义检查失败时，Idris 会把该声明当作洞继续（错误恢复），它不对应源码里的 ?名字，去掉。
+  #过滤洞(全部: HoleInfo[]): HoleInfo[] {
     return 全部.filter((洞): boolean => {
       let 位置 = 洞.location
       if (位置 === null || 位置.file === null) return true
@@ -345,7 +391,7 @@ export class IdrisSession {
    */
   async compile(file: string): Promise<string> {
     校验路径(file)
-    return await this.#排队(async (): Promise<string> => {
+    return await this.#排队('compile', async (): Promise<string> => {
       let 结果 = await this.#加载(file)
       let 错误 = 结果.diagnostics.find((诊断): boolean => 诊断.severity === 'error')
       if (错误 !== undefined) throw new Error(`${file} has errors: ${错误.message}`)
@@ -366,7 +412,7 @@ export class IdrisSession {
   async complete(file: string, position: SourcePosition): Promise<CompletionEntry[]> {
     let [行, 列] = 转换位置参数(position)
     校验路径(file)
-    return await this.#排队(async (): Promise<CompletionEntry[]> => {
+    return await this.#排队('complete', async (): Promise<CompletionEntry[]> => {
       if (this.#已加载 !== file) await this.#加载(file)
       let 前缀 = 补全前缀(this.#文本(file), position)
       let 回答 = await this.#请求(`(:complete ${转义(file)} ${行} ${列} ${转义(前缀)})`)
@@ -399,7 +445,7 @@ export class IdrisSession {
   async #编辑(文件: string, 命令: string[], 下一个?: string, 次数 = 1): Promise<unknown[]> {
     校验路径(文件)
     if (Number.isSafeInteger(次数) === false || 次数 < 1) throw new Error('alternatives must be a positive integer')
-    return await this.#排队(async (): Promise<unknown[]> => {
+    return await this.#排队('edit', async (): Promise<unknown[]> => {
       if (this.#已加载 !== 文件 || this.#已过期 === true) await this.#加载(文件)
       let 结果: unknown[] = []
       for (let 项 of 命令) 结果.push((await this.#请求(项)).result)
@@ -417,14 +463,14 @@ export class IdrisSession {
 
   /** Stop the instance. Later requests start a new one with the same files. */
   async restart(): Promise<void> {
-    await this.#排队(async (): Promise<void> => {
+    await this.#排队('restart', async (): Promise<void> => {
       await this.#丢弃实例(new Error('The session was restarted'))
     })
   }
 
   async dispose(): Promise<void> {
     this.#已关闭 = true
-    await this.#排队(async (): Promise<void> => {
+    await this.#排队('dispose', async (): Promise<void> => {
       await this.#丢弃实例(new Error('The session was disposed'))
     })
   }
@@ -442,14 +488,41 @@ export class IdrisSession {
 
   async #查询(文件: string, 命令: string): Promise<unknown> {
     校验路径(文件)
-    return await this.#排队(async (): Promise<unknown> => {
+    return await this.#排队('query', async (): Promise<unknown> => {
       if (this.#已加载 !== 文件 || this.#已过期 === true) await this.#加载(文件)
       return (await this.#请求(命令)).result
     })
   }
 
-  #排队<T>(任务: () => Promise<T>): Promise<T> {
-    let 本次 = this.#队尾.then(任务)
+  #排队<T>(标签: string, 任务: () => Promise<T>): Promise<T> {
+    let 追踪 = this.#追踪
+    if (追踪 === undefined) {
+      let 本次 = this.#队尾.then(任务)
+      this.#队尾 = 本次.catch((): void => {})
+      return 本次
+    }
+    // 记录排队等待和执行的时间，以及执行期间发给 Idris 的每条命令。
+    let 入队 = performance.now()
+    let 本次 = this.#队尾.then(async (): Promise<T> => {
+      let 开始 = performance.now()
+      let 命令: SessionTraceRequest[] = []
+      this.#当前命令 = 命令
+      let 成功 = true
+      try {
+        return await 任务()
+      } catch (错误) {
+        成功 = false
+        throw 错误
+      } finally {
+        this.#当前命令 = undefined
+        let 结束 = performance.now()
+        try {
+          追踪({ task: 标签, waitMs: 开始 - 入队, runMs: 结束 - 开始, ok: 成功, requests: 命令 })
+        } catch {
+          // 追踪回调出错不影响请求。
+        }
+      }
+    })
     this.#队尾 = 本次.catch((): void => {})
     return 本次
   }
@@ -458,6 +531,8 @@ export class IdrisSession {
     if (this.#已关闭 === true) throw new Error('The session was disposed')
     let 实例 = await this.#确保实例()
     let 编号 = ++this.#编号
+    let 命令记录 = this.#当前命令
+    let 发出 = performance.now()
     实例.设置活跃(true)
     let 回答 = await new Promise<工作线程消息 & { kind: 'response' }>((完成, 失败): void => {
       let 计时器 = setTimeout((): void => {
@@ -479,7 +554,10 @@ export class IdrisSession {
       实例.发送({ kind: 'line', text: `(${编号} ${命令})` }).catch((错误: unknown): void => {
         实例.等待中.get(编号)?.失败(错误 instanceof Error ? 错误 : new Error(String(错误)))
       })
-    }).finally((): void => 实例.设置活跃(false))
+    }).finally((): void => {
+      实例.设置活跃(false)
+      命令记录?.push({ command: 命令.split(' ')[0] ?? 命令, ms: performance.now() - 发出 })
+    })
     if (回答.ok === false) throw new Error((回答.error ?? 'Idris request failed').trimEnd())
     return 回答
   }
