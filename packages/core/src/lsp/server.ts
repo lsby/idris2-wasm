@@ -22,10 +22,10 @@ import {
   TextDocumentSyncKind,
 } from 'vscode-languageserver'
 import { TextDocument } from 'vscode-languageserver-textdocument'
-import type { DiagnosticLocation } from '../shared.js'
-import { type SourceEdit, 位置上的词, 名字范围 } from '../edits.js'
-import type { CompletionKind, RichText, SemanticTokenKind, SourcePosition, SourceRange } from '../query-types.js'
-import type { IdrisSession } from '../session.js'
+import type { DiagnosticLocation } from '../shared/diagnostics.js'
+import { type SourceEdit, 位置上的词, 名字范围 } from '../shared/edits.js'
+import type { CompletionKind, RichText, SemanticTokenKind, SourcePosition, SourceRange } from '../shared/query-types.js'
+import type { IdrisSession } from '../session/session.js'
 
 export type LanguageServerOptions = {
   session: IdrisSession

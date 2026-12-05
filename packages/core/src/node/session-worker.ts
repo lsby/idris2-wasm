@@ -3,9 +3,9 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parentPort, workerData } from 'node:worker_threads'
-import { 创建接收器, 创建标准输入 } from './channel.js'
-import { type 文件系统, 挂载JS支持文件, 挂载标准库 } from './node-mount.js'
-import { type 工作线程消息, 创建文件应用器, 创建输出处理, 工作目录 } from './session-runtime.js'
+import { 创建接收器, 创建标准输入 } from '../session/channel.js'
+import { type 文件系统, 挂载JS支持文件, 挂载标准库 } from './mount.js'
+import { type 工作线程消息, 创建文件应用器, 创建输出处理, 工作目录 } from '../session/runtime.js'
 
 type Wasm模块 = { FS: 文件系统; callMain: (参数: string[]) => number }
 type 工厂选项 = {
@@ -22,7 +22,7 @@ async function 执行(): Promise<void> {
   if (端口 === null) throw new Error('The session must run in a worker')
   let { channel: 通道 } = workerData as { channel: SharedArrayBuffer }
   let 发送 = (消息: 工作线程消息): void => 端口.postMessage(消息)
-  let 运行目录 = fileURLToPath(new URL('../dist/', import.meta.url))
+  let 运行目录 = fileURLToPath(new URL('../../dist/', import.meta.url))
   let require = createRequire(import.meta.url)
   let 创建模块 = require(path.join(运行目录, 'chez.cjs')) as (选项: 工厂选项) => Promise<Wasm模块>
   if (typeof 创建模块 !== 'function') throw new Error('Chez Wasm factory is missing')

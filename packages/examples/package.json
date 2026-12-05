@@ -3,13 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "basic-check": "node basic-check.js",
-    "emit-javascript": "node emit-javascript.js",
-    "multi-file": "node multi-file.js",
-    "session": "node session.js",
-    "session-queries": "node session-queries.js",
-    "totality-check": "node totality-check.js",
-    "type-error": "node type-error.js"
+    "basic-check": "node src/basic-check.js",
+    "emit-javascript": "node src/emit-javascript.js",
+    "multi-file": "node src/multi-file.js",
+    "session": "node src/session.js",
+    "session-queries": "node src/session-queries.js",
+    "totality-check": "node src/totality-check.js",
+    "type-error": "node src/type-error.js"
   },
   "dependencies": {
     "@lsby/idris2-wasm": "workspace:*"

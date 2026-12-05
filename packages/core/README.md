@@ -66,7 +66,7 @@ let result = await check({
 // result.javascript 是可直接运行的完整程序
 ```
 
-`javascript` 使用 Idris 官方 JavaScript 后端（浏览器 FFI），`node` 使用 Node 后端（Node FFI，开头带 shebang）。入口模块缺少 `main` 或代码生成出错时，`accepted` 为 `false`，诊断的 `phase` 为 `codegen`。库本身只生成代码，不执行；运行方式见 [packages/examples/emit-javascript.js](https://github.com/lsby/idris2-wasm/blob/main/packages/examples/emit-javascript.js)。
+`javascript` 使用 Idris 官方 JavaScript 后端（浏览器 FFI），`node` 使用 Node 后端（Node FFI，开头带 shebang）。入口模块缺少 `main` 或代码生成出错时，`accepted` 为 `false`，诊断的 `phase` 为 `codegen`。库本身只生成代码，不执行；运行方式见 [packages/examples/src/emit-javascript.js](https://github.com/lsby/idris2-wasm/blob/main/packages/examples/src/emit-javascript.js)。
 
 ### 常驻会话
 
@@ -86,7 +86,7 @@ let { diagnostics, output } = await session.load('Main.idr')
 - 会话空闲时不阻止 Node 进程退出。
 - 本机测量（arm64）：只导入 prelude 的模块每次加载约 0.4 秒，导入 `Data.Vect` 约 0.6 秒；同样的检查用 `check` 约 2.7 秒。
 
-示例见 [packages/examples/session.js](https://github.com/lsby/idris2-wasm/blob/main/packages/examples/session.js)。
+示例见 [packages/examples/src/session.js](https://github.com/lsby/idris2-wasm/blob/main/packages/examples/src/session.js)。
 
 会话还提供编辑器需要的查询。位置的行列从 1 开始，列按 Unicode 码点计（与诊断一致）；查询前如果文件不是当前加载的模块或已改动，会先自动加载：
 
@@ -104,7 +104,7 @@ let tokens = await session.highlight('Main.idr')    // [{ range, kind: 'type' | 
 - 语义高亮来自 Idris 自身的检查结果，能区分类型、构造器、函数和绑定变量。
 - 加载后查询本身只需几毫秒。
 
-示例见 [packages/examples/session-queries.js](https://github.com/lsby/idris2-wasm/blob/main/packages/examples/session-queries.js)。
+示例见 [packages/examples/src/session-queries.js](https://github.com/lsby/idris2-wasm/blob/main/packages/examples/src/session-queries.js)。
 
 #### 交互式编辑与补全
 

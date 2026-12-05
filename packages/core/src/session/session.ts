@@ -13,11 +13,11 @@ import {
   转换定义,
   转换洞,
   转换悬停,
-} from './query-types.js'
-import { type Diagnostic, type 原始诊断, 校验路径, 转换诊断 } from './shared.js'
-import { type SourceEdit, 位置上的词, 名字范围, 插入引理声明, 替换行, 行后插入, 补全前缀 } from './edits.js'
-import type { CompletionEntry } from './query-types.js'
-import type { 工作线程消息 } from './session-runtime.js'
+} from '../shared/query-types.js'
+import { type Diagnostic, type 原始诊断, 校验路径, 转换诊断 } from '../shared/diagnostics.js'
+import { type SourceEdit, 位置上的词, 名字范围, 插入引理声明, 替换行, 行后插入, 补全前缀 } from '../shared/edits.js'
+import type { CompletionEntry } from '../shared/query-types.js'
+import type { 工作线程消息 } from './runtime.js'
 
 export type SessionOptions = {
   /** Limit for one request; the instance is restarted when exceeded. Defaults to 30 seconds. */

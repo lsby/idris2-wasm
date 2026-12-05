@@ -1,9 +1,9 @@
 // 浏览器入口：常驻会话。页面需要跨源隔离（COOP: same-origin、COEP: require-corp），
 // 因为 Chez 的线程和请求通道都依赖 SharedArrayBuffer。
-import { IdrisSession, type SessionOptions } from './session.js'
+import { IdrisSession, type SessionOptions } from './session/session.js'
 
-export type { IdrisSession } from './session.js'
-export type { LoadResult, SessionOptions } from './session.js'
+export type { IdrisSession } from './session/session.js'
+export type { LoadResult, SessionOptions } from './session/session.js'
 export type {
   DefinitionTarget,
   HoleInfo,
@@ -17,9 +17,9 @@ export type {
   CompletionEntry,
   EvalResult,
   CompletionKind,
-} from './query-types.js'
-export type { SourceEdit } from './edits.js'
-export type { Diagnostic, DiagnosticLocation } from './shared.js'
+} from './shared/query-types.js'
+export type { SourceEdit } from './shared/edits.js'
+export type { Diagnostic, DiagnosticLocation } from './shared/diagnostics.js'
 
 export type BrowserSessionOptions = SessionOptions & {
   /** URL of the package's `dist/` directory. Defaults to `../dist/` next to this module. */
@@ -37,7 +37,7 @@ export function getSession(options: BrowserSessionOptions = {}): IdrisSession {
   if (发行目录.endsWith('/') === false) 发行目录 += '/'
   let { distUrl: _忽略, ...会话选项 } = options
   全局会话 = new IdrisSession((通道, 收到, 出错) => {
-    let 工作线程 = new Worker(new URL('./session-worker-browser.js', import.meta.url), { name: 'idris2-wasm-session' })
+    let 工作线程 = new Worker(new URL('./browser/session-worker.js', import.meta.url), { name: 'idris2-wasm-session' })
     工作线程.onmessage = (事件: MessageEvent): void => 收到(事件.data as Parameters<typeof 收到>[0])
     工作线程.onerror = (事件: ErrorEvent): void => 出错(new Error(事件.message))
     工作线程.postMessage({ channel: 通道, distUrl: 发行目录 })

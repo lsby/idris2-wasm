@@ -1,5 +1,5 @@
 import { Worker } from 'node:worker_threads'
-import { IdrisSession, type SessionOptions } from './session.js'
+import { IdrisSession, type SessionOptions } from '../session/session.js'
 
 /** 新建一个独立的 Node 会话。公开接口只有全局单例 getSession，测试需要独立实例。 */
 export function 创建Node会话(选项?: SessionOptions): IdrisSession {

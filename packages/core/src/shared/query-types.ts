@@ -1,5 +1,5 @@
 // 会话查询的公开类型，以及从 Idris 原始 JSON 的转换（Node 与浏览器通用）。
-import { type DiagnosticLocation, 转换诊断 } from './shared.js'
+import { type DiagnosticLocation, 转换诊断 } from './diagnostics.js'
 
 /**
  * A position in a source file. Lines and columns start at 1, as in Idris's messages and in

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { check } from '../lib/index.js'
-import { 验证案例列表, 预编译案例 } from './cases.js'
-import { 验证缓冲区 } from './buffer.js'
-import { 接口边界结果 } from './boundaries.js'
-import { 功能结果 } from './features.js'
-import { 会话结果, 会话耗时 } from './session.js'
-import { LSP结果 } from './lsp.js'
+import { 验证案例列表, 预编译案例 } from './helpers/cases.js'
+import { 验证缓冲区 } from './suites/buffer.js'
+import { 接口边界结果 } from './suites/boundaries.js'
+import { 功能结果 } from './suites/features.js'
+import { 会话结果, 会话耗时 } from './suites/session.js'
+import { LSP结果 } from './suites/lsp.js'
 
 let 检查记录: {
   名称: string

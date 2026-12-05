@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createConnection, ProposedFeatures } from 'vscode-languageserver/node'
 import { getSession } from '../index.js'
-import { 校验路径 } from '../shared.js'
+import { 校验路径 } from '../shared/diagnostics.js'
 import { startLanguageServer } from './server.js'
 
 const 跳过目录 = new Set(['node_modules', 'build', 'dist', 'lib'])

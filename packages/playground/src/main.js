@@ -2,10 +2,10 @@ import * as monaco from 'monaco-editor'
 import editorWorker from 'monaco-editor/editor/editor.worker?worker'
 import { getSession } from '@lsby/idris2-wasm/browser'
 import { startBrowserLanguageServer } from '@lsby/idris2-wasm/lsp/browser'
-import { idrisLanguage } from './idris-syntax.js'
-import { files as 示例文件 } from './project.js'
-import { 写入项目, 显示菜单, 清除项目, 读取项目, 询问, 输入 } from './workbench.js'
-import './workbench.css'
+import { idrisLanguage } from './editor/idris-syntax.js'
+import { files as 示例文件 } from './project/sample.js'
+import { 写入项目, 显示菜单, 清除项目, 读取项目, 询问, 输入 } from './ui/workbench.js'
+import './ui/workbench.css'
 
 self.MonacoEnvironment = { getWorker: () => new editorWorker() }
 

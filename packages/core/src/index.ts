@@ -1,11 +1,11 @@
 import { Worker } from 'node:worker_threads'
-import { 创建Node会话 } from './node-session.js'
-import type { IdrisSession, SessionOptions } from './session.js'
-import { type Diagnostic, type DiagnosticLocation, 校验路径 } from './shared.js'
+import { 创建Node会话 } from './node/session.js'
+import type { IdrisSession, SessionOptions } from './session/session.js'
+import { type Diagnostic, type DiagnosticLocation, 校验路径 } from './shared/diagnostics.js'
 
-export type { Diagnostic, DiagnosticLocation } from './shared.js'
-export type { IdrisSession } from './session.js'
-export type { LoadResult, SessionOptions } from './session.js'
+export type { Diagnostic, DiagnosticLocation } from './shared/diagnostics.js'
+export type { IdrisSession } from './session/session.js'
+export type { LoadResult, SessionOptions } from './session/session.js'
 export type {
   DefinitionTarget,
   HoleInfo,
@@ -19,8 +19,8 @@ export type {
   CompletionEntry,
   EvalResult,
   CompletionKind,
-} from './query-types.js'
-export type { SourceEdit } from './edits.js'
+} from './shared/query-types.js'
+export type { SourceEdit } from './shared/edits.js'
 
 export type CheckOptions = {
   /** Virtual source files relative to the working directory. */
@@ -117,7 +117,7 @@ export async function check(选项: CheckOptions): Promise<CheckResult> {
   if (Number.isSafeInteger(限时) === false || 限时 <= 0 || 限时 > 2147483647)
     throw new Error('timeoutMs must be a positive integer no greater than 2147483647')
   return await new Promise<CheckResult>((完成, 失败): void => {
-    let 工作线程 = new Worker(new URL('./worker.js', import.meta.url), { workerData: 选项, execArgv: [] })
+    let 工作线程 = new Worker(new URL('./node/worker.js', import.meta.url), { workerData: 选项, execArgv: [] })
     let 已结束 = false
     function 收尾(错误?: Error, 结果?: CheckResult): void {
       if (已结束 === true) return

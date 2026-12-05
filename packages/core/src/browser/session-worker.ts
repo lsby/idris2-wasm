@@ -89,8 +89,8 @@ type 浏览器工作线程环境 = {
   }
 
   async function 启动(通道: SharedArrayBuffer, 发行目录: string): Promise<void> {
-    let 通道模块 = await import('./channel.js')
-    let 运行时 = await import('./session-runtime.js')
+    let 通道模块 = await import('../session/channel.js')
+    let 运行时 = await import('../session/runtime.js')
     let 发送 = (消息: unknown): void => 环境.postMessage(消息)
     环境.importScripts(发行目录 + 'chez.cjs')
     let 创建模块 = 环境.createChezChecker

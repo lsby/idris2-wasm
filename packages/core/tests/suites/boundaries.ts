@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { check } from '../lib/index.js'
+import { check } from '../../lib/index.js'
 
 let 正例 = 'module Main\nvalue : (2 + 2 = 4)\nvalue = Refl\n'
 let 反例 = 'module Main\nvalue : (2 + 2 = 5)\nvalue = Refl\n'

@@ -2,9 +2,9 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parentPort, workerData } from 'node:worker_threads'
-import type { CheckOptions, CheckResult } from './index.js'
-import { type Diagnostic, type 原始诊断, 转换诊断 } from './shared.js'
-import { type 文件系统, 挂载JS支持文件, 挂载标准库 } from './node-mount.js'
+import type { CheckOptions, CheckResult } from '../index.js'
+import { type Diagnostic, type 原始诊断, 转换诊断 } from '../shared/diagnostics.js'
+import { type 文件系统, 挂载JS支持文件, 挂载标准库 } from './mount.js'
 
 type Wasm模块 = { FS: 文件系统; callMain: (参数: string[]) => number }
 type 工厂选项 = {
@@ -19,7 +19,7 @@ async function 执行(): Promise<void> {
   if (parentPort === null) throw new Error('The checker must run in a worker')
   // 参数在公开入口校验，并通过 Node structured clone 传入。
   let 选项 = workerData as CheckOptions
-  let 运行目录 = fileURLToPath(new URL('../dist/', import.meta.url))
+  let 运行目录 = fileURLToPath(new URL('../../dist/', import.meta.url))
   let require = createRequire(import.meta.url)
   // Emscripten 生成的 CommonJS 工厂没有 TypeScript 声明。
   let 创建模块 = require(path.join(运行目录, 'chez.cjs')) as (选项: 工厂选项) => Promise<Wasm模块>

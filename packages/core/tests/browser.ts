@@ -3,8 +3,8 @@ import { chromium, type Browser } from '@playwright/test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import path from 'node:path'
-import { 验证案例列表, 预编译案例 } from './cases.js'
-import { 读取标准库 } from './library.js'
+import { 验证案例列表, 预编译案例 } from './helpers/cases.js'
+import { 读取标准库 } from './helpers/library.js'
 
 await mkdir('results', { recursive: true })
 let 资源表 = new Map<string, { 类型: string; 内容: Buffer }>()
