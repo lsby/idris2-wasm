@@ -4,17 +4,38 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "node test.mjs"
   },
   "dependencies": {
+    "@codingame/monaco-vscode-api": "^37.6.0",
+    "@codingame/monaco-vscode-configuration-service-override": "^37.6.0",
+    "@codingame/monaco-vscode-editor-api": "^37.6.0",
+    "@codingame/monaco-vscode-explorer-service-override": "^37.6.0",
+    "@codingame/monaco-vscode-extension-api": "^37.6.0",
+    "@codingame/monaco-vscode-extensions-service-override": "^37.6.0",
+    "@codingame/monaco-vscode-files-service-override": "^37.6.0",
+    "@codingame/monaco-vscode-keybindings-service-override": "^37.6.0",
+    "@codingame/monaco-vscode-language-pack-zh-hans": "^37.6.0",
+    "@codingame/monaco-vscode-languages-service-override": "^37.6.0",
+    "@codingame/monaco-vscode-lifecycle-service-override": "^37.6.0",
+    "@codingame/monaco-vscode-localization-service-override": "^37.6.0",
+    "@codingame/monaco-vscode-model-service-override": "^37.6.0",
+    "@codingame/monaco-vscode-textmate-service-override": "^37.6.0",
+    "@codingame/monaco-vscode-theme-defaults-default-extension": "^37.6.0",
+    "@codingame/monaco-vscode-theme-service-override": "^37.6.0",
+    "@codingame/monaco-vscode-workbench-service-override": "^37.6.0",
     "@lsby/idris2-wasm": "workspace:*",
-    "monaco-editor": "0.58.0",
-    "vscode-languageserver-protocol": "3.18.7"
+    "monaco-editor": "npm:@codingame/monaco-vscode-editor-api@^37.6.0",
+    "monaco-languageclient": "^11.0.3",
+    "vscode": "npm:@codingame/monaco-vscode-extension-api@^37.6.0",
+    "vscode-languageclient": "~10.1.2"
   },
   "devDependencies": {
+    "@codingame/esbuild-import-meta-url-plugin": "^1.0.3",
     "@playwright/test": "1.63.0",
-    "vite": "8.4.1"
+    "typescript": "^5.7.2",
+    "vite": "^6.0.0"
   }
 }

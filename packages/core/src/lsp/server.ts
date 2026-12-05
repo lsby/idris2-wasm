@@ -22,6 +22,7 @@ import {
   TextDocumentSyncKind,
 } from 'vscode-languageserver'
 import { TextDocument } from 'vscode-languageserver-textdocument'
+import { parseIpkg, resolveIpkgMainFile, type ProjectConfigResult } from '../shared/ipkg.js'
 import type { DiagnosticLocation } from '../shared/diagnostics.js'
 import { type SourceEdit, 位置上的词, 名字范围 } from '../shared/edits.js'
 import type { CompletionKind, RichText, SemanticTokenKind, SourcePosition, SourceRange } from '../shared/query-types.js'
@@ -147,7 +148,9 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
   let 根: string | null = null
   // 所有已知文件的当前内容（工作区文件叠加客户端打开的文档）。
   let 内容 = new Map<string, string>()
+  let 配置内容 = new Map<string, string>()
   let 已打开 = new Map<string, TextDocument>()
+  let 已打开配置 = new Map<string, TextDocument>()
   // workspace/didCreateFiles 通知的路径，保留原始大小写（有的客户端之后发来的 URI 是小写的）。
   let 新建路径 = new Set<string>()
   // 每个入口最近一次检查得到的诊断（按文件），同一文件的结果合并后发布。
@@ -175,6 +178,95 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
       (已知): boolean => 已知.toLowerCase() === 相对.toLowerCase(),
     )
     return 匹配.length === 1 ? (匹配[0] ?? 相对) : 相对
+  }
+
+  function 配置路径(uri: string): string | null {
+    if (根 === null || uri.endsWith('.ipkg') === false) return null
+    if (uri.slice(0, 根.length).toLowerCase() !== 根.toLowerCase()) return null
+    let 相对 = decodeURIComponent(uri.slice(根.length))
+    if (相对.split('/').some((段): boolean => 段 === '' || 段 === '.' || 段 === '..')) return null
+    let 匹配 = [...配置内容.keys()].find((已知): boolean => 已知.toLowerCase() === 相对.toLowerCase())
+    return 匹配 ?? 相对
+  }
+
+  const 内置包 = new Set(['base', 'prelude'])
+
+  function 当前项目配置(): ProjectConfigResult {
+    let 首个配置 = [...配置内容.keys()].sort()[0] ?? null
+    if (首个配置 === null) {
+      return {
+        ipkgFile: null,
+        packageName: null,
+        version: null,
+        sourcedir: '.',
+        main: 'Main',
+        mainFile: 'Main.idr',
+        executable: null,
+        depends: ['base', 'prelude'],
+        opts: null,
+      }
+    }
+    let parsed = parseIpkg(配置内容.get(首个配置) ?? '')
+    return {
+      ipkgFile: 首个配置,
+      packageName: parsed.packageName,
+      version: parsed.version,
+      sourcedir: parsed.sourcedir,
+      main: parsed.main ?? 'Main',
+      mainFile: resolveIpkgMainFile(parsed),
+      executable: parsed.executable,
+      depends: parsed.depends,
+      opts: parsed.opts,
+    }
+  }
+
+  function 检查配置诊断(相对路径: string): void {
+    if (根 === null) return
+    let 文本 = 配置内容.get(相对路径)
+    if (文本 === undefined) return
+    let parsed = parseIpkg(文本)
+    let diagnostics: LspDiagnostic[] = []
+    let mainFile = resolveIpkgMainFile(parsed)
+    if (parsed.main !== null && 内容.has(mainFile) === false) {
+      let line = parsed.lines.main ?? 0
+      diagnostics.push({
+        severity: DiagnosticSeverity.Error,
+        source: 'idris2-ipkg',
+        message: `找不到入口模块文件 "${mainFile}"`,
+        range: { start: { line, character: 0 }, end: { line, character: 100 } },
+      })
+    }
+    for (let dep of parsed.depends) {
+      if (内置包.has(dep) === false) {
+        let line = parsed.lines.depends ?? 0
+        diagnostics.push({
+          severity: DiagnosticSeverity.Warning,
+          source: 'idris2-ipkg',
+          message: `包 "${dep}" 未内置在当前 WebAssembly 运行时中（可用：base, prelude）`,
+          range: { start: { line, character: 0 }, end: { line, character: 100 } },
+        })
+      }
+    }
+    void connection.sendDiagnostics({ uri: 地址(相对路径), diagnostics })
+  }
+
+  function 检查全部配置诊断(): void {
+    for (let 相对路径 of 配置内容.keys()) 检查配置诊断(相对路径)
+  }
+
+  function 会话路径(相对路径: string): string {
+    let dir = 当前项目配置().sourcedir
+    if (dir === '.') return 相对路径
+    let prefix = `${dir}/`
+    return 相对路径.startsWith(prefix) ? 相对路径.slice(prefix.length) : 相对路径
+  }
+
+  function 工作区路径(会话内路径: string): string {
+    let dir = 当前项目配置().sourcedir
+    if (dir === '.') return 会话内路径
+    if (内容.has(会话内路径)) return 会话内路径
+    let candidate = `${dir}/${会话内路径}`
+    return 内容.has(candidate) ? candidate : 会话内路径
   }
 
   function 地址(相对路径: string): string {
@@ -223,13 +315,13 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
   }
 
   async function 检查(入口: string, 序号: number): Promise<void> {
-    let 结果 = await 会话.load(入口)
-    let 洞列表 = await 会话.holes(入口)
+    let 结果 = await 会话.load(会话路径(入口))
+    let 洞列表 = await 会话.holes(会话路径(入口))
     // 检查期间又有改动时，结果已经过时，等下一轮再发布。
     if (序号 !== 改动序号) return
     let 按文件 = new Map<string, LspDiagnostic[]>([[入口, []]])
     let 加入 = (位置: DiagnosticLocation | null, 诊断: Omit<LspDiagnostic, 'range'>): void => {
-      let 文件 = 位置?.file ?? 入口
+      let 文件 = 位置?.file ? 工作区路径(位置.file) : 入口
       if (内容.has(文件) === false) return
       let 范围: Range =
         位置 === null ? { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } } : 转范围(文件, 位置)
@@ -275,8 +367,18 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
   // 生命周期与文档同步 ----------------------------------------------------
 
   if (options.files !== undefined) {
-    for (let [相对路径, 文本] of Object.entries(options.files)) 内容.set(相对路径, 文本)
-    void 会话.setFiles(options.files).catch(记录错误)
+    let idr文件: Record<string, string> = {}
+    for (let [相对路径, 文本] of Object.entries(options.files)) {
+      if (相对路径.endsWith('.ipkg')) {
+        配置内容.set(相对路径, 文本)
+      } else {
+        内容.set(相对路径, 文本)
+      }
+    }
+    for (let [相对路径, 文本] of 内容.entries()) {
+      idr文件[会话路径(相对路径)] = 文本
+    }
+    void 会话.setFiles(idr文件).catch(记录错误)
   }
 
   connection.onInitialize((参数: InitializeParams): InitializeResult => {
@@ -297,8 +399,8 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
         completionProvider: { triggerCharacters: ['.'] },
         workspace: {
           fileOperations: {
-            didCreate: { filters: [{ pattern: { glob: '**/*.idr' } }] },
-            didDelete: { filters: [{ pattern: { glob: '**/*.idr' } }] },
+            didCreate: { filters: [{ pattern: { glob: '**/*.idr' } }, { pattern: { glob: '**/*.ipkg' } }] },
+            didDelete: { filters: [{ pattern: { glob: '**/*.idr' } }, { pattern: { glob: '**/*.ipkg' } }] },
           },
         },
       },
@@ -316,7 +418,7 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
           // 客户端已打开的文档以客户端内容为准。
           if (已打开.has(相对路径) === true) continue
           内容.set(相对路径, 文本)
-          新文件[相对路径] = 文本
+          新文件[会话路径(相对路径)] = 文本
         }
         await 会话.setFiles(新文件)
       })
@@ -326,11 +428,20 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
   let 更新 = (相对路径: string, 文本: string): void => {
     改动序号 += 1
     内容.set(相对路径, 文本)
-    void 会话.setFiles({ [相对路径]: 文本 }).catch(记录错误)
+    void 会话.setFiles({ [会话路径(相对路径)]: 文本 }).catch(记录错误)
     安排检查(相对路径)
+    检查全部配置诊断()
   }
 
   connection.onDidOpenTextDocument((参数): void => {
+    let ipkg路径 = 配置路径(参数.textDocument.uri)
+    if (ipkg路径 !== null) {
+      let { uri, languageId, version, text } = 参数.textDocument
+      已打开配置.set(ipkg路径, TextDocument.create(uri, languageId, version, text))
+      配置内容.set(ipkg路径, text)
+      检查配置诊断(ipkg路径)
+      return
+    }
     let 相对路径 = 路径(参数.textDocument.uri)
     if (相对路径 === null) return
     let { uri, languageId, version, text } = 参数.textDocument
@@ -338,6 +449,15 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     更新(相对路径, text)
   })
   connection.onDidChangeTextDocument((参数): void => {
+    let ipkg路径 = 配置路径(参数.textDocument.uri)
+    if (ipkg路径 !== null) {
+      let 文档 = 已打开配置.get(ipkg路径) ?? TextDocument.create(参数.textDocument.uri, 'idris-ipkg', 0, 配置内容.get(ipkg路径) ?? '')
+      文档 = TextDocument.update(文档, 参数.contentChanges, 参数.textDocument.version)
+      已打开配置.set(ipkg路径, 文档)
+      配置内容.set(ipkg路径, 文档.getText())
+      检查配置诊断(ipkg路径)
+      return
+    }
     let 相对路径 = 路径(参数.textDocument.uri)
     if (相对路径 === null) return
     let 文档 = 已打开.get(相对路径) ?? TextDocument.create(参数.textDocument.uri, 'idris', 0, 内容.get(相对路径) ?? '')
@@ -347,6 +467,11 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     更新(相对路径, 文档.getText())
   })
   connection.onDidCloseTextDocument((参数): void => {
+    let ipkg路径 = 配置路径(参数.textDocument.uri)
+    if (ipkg路径 !== null) {
+      已打开配置.delete(ipkg路径)
+      return
+    }
     let 相对路径 = 路径(参数.textDocument.uri)
     if (相对路径 !== null) 已打开.delete(相对路径)
   })
@@ -363,6 +488,13 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
   connection.workspace.onDidDeleteFiles((参数): void => {
     let 删除: string[] = []
     for (let { uri } of 参数.files) {
+      let ipkg路径 = 配置路径(uri)
+      if (ipkg路径 !== null && 配置内容.has(ipkg路径)) {
+        配置内容.delete(ipkg路径)
+        已打开配置.delete(ipkg路径)
+        void connection.sendDiagnostics({ uri: 地址(ipkg路径), diagnostics: [] })
+        continue
+      }
       let 相对路径 = 路径(uri)
       if (相对路径 === null || 内容.has(相对路径) === false) continue
       内容.delete(相对路径)
@@ -374,12 +506,13 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     }
     if (删除.length === 0) return
     改动序号 += 1
-    void 会话.removeFiles(删除).catch(记录错误)
+    void 会话.removeFiles(删除.map(会话路径)).catch(记录错误)
     for (let 相对路径 of 删除) void connection.sendDiagnostics({ uri: 地址(相对路径), diagnostics: [] })
     for (let 入口 of 诊断表.keys()) {
       for (let 相对路径 of 删除) 诊断表.get(入口)?.delete(相对路径)
     }
     for (let 相对路径 of 已打开.keys()) 安排检查(相对路径)
+    检查全部配置诊断()
   })
 
   // 查询 -------------------------------------------------------------------
@@ -390,7 +523,7 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     // 注释里没有类型信息，不必等 Idris（启动时它可能还在下载）。
     if (在注释里(相对路径, 参数.position)) return null
     try {
-      let 信息 = await 会话.typeAt(相对路径, 会话位置(相对路径, 参数.position))
+      let 信息 = await 会话.typeAt(会话路径(相对路径), 会话位置(相对路径, 参数.position))
       if (信息 === null) return 语法悬停(相对路径, 参数.position)
       let 部分 = [富文本转Markdown(信息.type)]
       if (信息.unreduced !== null) 部分.push('Before reduction:\n' + 富文本转Markdown(信息.unreduced))
@@ -442,12 +575,13 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     let 相对路径 = 路径(参数.textDocument.uri)
     if (相对路径 === null) return []
     try {
-      let 目标 = await 会话.definition(相对路径, 会话位置(相对路径, 参数.position))
+      let 目标 = await 会话.definition(会话路径(相对路径), 会话位置(相对路径, 参数.position))
       let 结果: Location[] = []
       for (let 项 of 目标) {
         let 位置 = 项.location
         if (位置 === null) continue
-        if (位置.file !== null && 内容.has(位置.file)) 结果.push({ uri: 地址(位置.file), range: 转范围(位置.file, 位置) })
+        let 目标文件 = 位置.file !== null ? 工作区路径(位置.file) : null
+        if (目标文件 !== null && 内容.has(目标文件)) 结果.push({ uri: 地址(目标文件), range: 转范围(目标文件, 位置) })
         else if (项.librarySource !== null && options.librarySources !== undefined) {
           let 库 = options.librarySources
           let 文本 = await 库.read(项.librarySource).catch((): string | null => null)
@@ -475,7 +609,7 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     let 构建 = new SemanticTokensBuilder()
     if (相对路径 === null) return 构建.build()
     try {
-      let 区间 = await 会话.highlight(相对路径)
+      let 区间 = await 会话.highlight(会话路径(相对路径))
       // LSP 的语义标记不能跨行、不能重叠，并且要按位置排序。
       let 单行: { 行: number; 起: number; 止: number; 种类: number }[] = []
       for (let 项 of 区间) {
@@ -514,23 +648,24 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
 
   async function 计算编辑(数据: 操作数据): Promise<SourceEdit[]> {
     let { 种类, 文件, 位置 } = 数据
+    let 会话文件 = 会话路径(文件)
     switch (种类) {
       case 'case-split':
-        return await 会话.caseSplit(文件, 位置)
+        return await 会话.caseSplit(会话文件, 位置)
       case 'add-clause':
-        return await 会话.addClause(文件, 位置)
+        return await 会话.addClause(会话文件, 位置)
       case 'generate-def':
-        return (await 会话.generateDefinition(文件, 位置))[0] ?? []
+        return (await 会话.generateDefinition(会话文件, 位置))[0] ?? []
       case 'expr-search':
-        return (await 会话.searchExpression(文件, 位置))[0] ?? []
+        return (await 会话.searchExpression(会话文件, 位置))[0] ?? []
       case 'make-lemma':
-        return await 会话.makeLemma(文件, 位置)
+        return await 会话.makeLemma(会话文件, 位置)
       case 'make-case':
-        return await 会话.makeCase(文件, 位置)
+        return await 会话.makeCase(会话文件, 位置)
       case 'make-with':
-        return await 会话.makeWith(文件, 位置)
+        return await 会话.makeWith(会话文件, 位置)
       case 'intro':
-        return (await 会话.intro(文件, 位置))[0] ?? []
+        return (await 会话.intro(会话文件, 位置))[0] ?? []
     }
   }
 
@@ -569,7 +704,7 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
         候选.push({ 标题: `Refine ${洞} with a constructor`, 种类: 'intro', 类别: CodeActionKind.QuickFix })
       else
         try {
-          for (let 修改 of await 会话.intro(文件, 位置))
+          for (let 修改 of await 会话.intro(会话路径(文件), 位置))
             立即.push(
               带编辑({ title: `Refine ${洞} to ${修改[0]?.newText ?? ''}`, kind: CodeActionKind.QuickFix }, 文件, 修改),
             )
@@ -683,13 +818,16 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     constructor: CompletionItemKind.Constructor,
   }
 
-  // 编译（自定义请求）：把文档所在模块的 main 编译成浏览器用的 JavaScript，由客户端决定怎么运行。
-  connection.onRequest('idris2/compile', async (参数: CompileParams): Promise<CompileResult> => {
-    let 相对路径 = 路径(参数.textDocument.uri)
+  // 项目配置（自定义请求）：读取工作区 .ipkg 配置（入口模块、sourcedir、依赖等）。
+  connection.onRequest('idris2/projectConfig', (): ProjectConfigResult => 当前项目配置())
+
+  // 编译（自定义请求）：把文档所在模块（或 .ipkg 指定的入口）的 main 编译成浏览器用的 JavaScript，由客户端决定怎么运行。
+  connection.onRequest('idris2/compile', async (参数?: Partial<CompileParams>): Promise<CompileResult> => {
+    let 相对路径 = 参数?.textDocument?.uri ? 路径(参数.textDocument.uri) : 当前项目配置().mainFile
     if (相对路径 === null || 内容.has(相对路径) === false)
-      throw new ResponseError(ErrorCodes.InvalidParams, 'Unknown document')
+      throw new ResponseError(ErrorCodes.InvalidParams, `Unknown document: ${相对路径 ?? 参数?.textDocument?.uri ?? ''}`)
     try {
-      return { javascript: await 会话.compile(相对路径) }
+      return { javascript: await 会话.compile(会话路径(相对路径)) }
     } catch (错误) {
       throw new ResponseError(LSPErrorCodes.RequestFailed, 错误 instanceof Error ? 错误.message : String(错误))
     }
@@ -701,7 +839,7 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     if (相对路径 === null || 内容.has(相对路径) === false)
       throw new ResponseError(ErrorCodes.InvalidParams, 'Unknown document')
     try {
-      let 结果 = await 会话.evaluate(相对路径, 参数.expression)
+      let 结果 = await 会话.evaluate(会话路径(相对路径), 参数.expression)
       return { value: 结果.value.text, type: 结果.type?.text ?? null }
     } catch (错误) {
       throw new ResponseError(LSPErrorCodes.RequestFailed, 错误 instanceof Error ? 错误.message : String(错误))
@@ -713,7 +851,7 @@ export function startLanguageServer(connection: Connection, options: LanguageSer
     if (文件 === null) return []
     let 位置 = 会话位置(文件, 参数.position)
     try {
-      let 条目 = await 会话.complete(文件, 位置)
+      let 条目 = await 会话.complete(会话路径(文件), 位置)
       let 结果: CompletionItem[] = 条目.map((项, 下标): CompletionItem => ({
         label: 项.label,
         kind: 补全种类[项.kind],

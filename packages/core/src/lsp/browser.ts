@@ -4,6 +4,7 @@ import { BrowserMessageReader, BrowserMessageWriter, createConnection } from 'vs
 import { type BrowserSessionOptions, getSession } from '../browser.js'
 import { type LanguageServerOptions, startLanguageServer } from './server.js'
 
+export type { ProjectConfigResult } from '../shared/ipkg.js'
 export {
   tokenTypes,
   type CompileParams,

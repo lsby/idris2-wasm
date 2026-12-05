@@ -16,5 +16,11 @@
     "test:browser": "pnpm --filter @lsby/idris2-wasm test:browser",
     "test:playground": "pnpm --filter @lsby/idris2-wasm-playground test",
     "dev:playground": "pnpm --filter @lsby/idris2-wasm-playground dev"
+  },
+  "pnpm": {
+    "overrides": {
+      "monaco-editor": "npm:@codingame/monaco-vscode-editor-api@^37.6.0",
+      "vscode": "npm:@codingame/monaco-vscode-extension-api@^37.6.0"
+    }
   }
 }

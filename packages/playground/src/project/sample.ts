@@ -1,15 +1,24 @@
-// 示例项目：Main.idr 是最简单的入口（运行面板执行它的 main），其他文件各演示一个主题。
-export const files = {
-  'Main.idr': `module Main
+// 示例项目：使用 playground.ipkg 指定源码目录（src）与入口模块（Main），按模块分类组织在子目录中。
+export const SAMPLE_FILES: Record<string, string> = {
+  'playground.ipkg': `package playground
+version = 0.1.0
+sourcedir = "src"
+main = Main
+executable = "playground"
+depends = base, prelude
+`,
+  'src/Main.idr': `module Main
+
+import Geometry.Shapes
 
 main : IO ()
-main = putStrLn "hello, world!"
+main = putStrLn ("hello, world! total area = " ++ show (totalArea shapes))
 `,
-  'Shapes.idr': `module Shapes
+  'src/Geometry/Shapes.idr': `module Geometry.Shapes
 
 -- 简单的建模：用一个和类型把几种图形表示成同一个类型，
 -- 再用模式匹配为每种图形分别计算。
--- 在下面的求值面板试试：area (Rect 3 4)、totalArea shapes、map show shapes
+-- 在求值面板试试：area (Rect 3 4)、totalArea shapes、map show shapes
 
 ||| 平面图形。
 public export
@@ -57,7 +66,7 @@ export
 shapes : List Shape
 shapes = [Circle 1, Rect 3 4, Triangle 3 4 5, scale 2 (Rect 1 1)]
 `,
-  'Proofs.idr': `module Proofs
+  'src/Proofs/Nat.idr': `module Proofs.Nat
 
 import Data.Vect
 
@@ -104,10 +113,10 @@ mapKeepsLength : (f : a -> b) -> (xs : Vect n a) -> length (map f xs) = length x
 mapKeepsLength f [] = Refl
 mapKeepsLength f (x :: xs) = cong S (mapKeepsLength f xs)
 `,
-  'Holes.idr': `module Holes
+  'src/Interactive/Holes.idr': `module Interactive.Holes
 
 import Data.Vect
-import Shapes
+import Geometry.Shapes
 
 -- 编辑器的交互功能：把鼠标放到名字上看类型，按 Ctrl+. 打开代码操作。
 
