@@ -31,9 +31,10 @@
     "./dist/*": "./dist/*"
   },
   "bin": {
-    "idris2-wasm-lsp": "lib/lsp/node.js"
+    "idris2-wasm-lsp": "bin/idris2-wasm-lsp.js"
   },
   "files": [
+    "bin",
     "lib",
     "dist/chez.cjs",
     "dist/chez.wasm",
@@ -48,8 +49,8 @@
   "scripts": {
     "fetch:toolchain": "node tools/fetch-toolchain.mjs",
     "build:wasm": "node tools/build-wasm.mjs",
-    "build:ts": "node tools/require-wasm.mjs && tsc -p tsconfig.json",
-    "build:all": "pnpm run build:wasm && pnpm run build:ts",
+    "build:ts": "node tools/build-ts.mjs",
+    "build:all": "node tools/build-ts.mjs --preflight && pnpm run build:wasm && pnpm run build:ts",
     "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "test": "pnpm run build:ts && tsx tests/node.ts",
     "test:browser": "tsx tests/browser.ts && tsx tests/browser-session.ts",
