@@ -39,10 +39,7 @@
     "dist/support",
     "dist/licenses",
     "dist/build-info.json",
-    "scripts/pb-ffi-0x38.patch",
-    "README.md",
-    "LICENSE",
-    "THIRD_PARTY_NOTICES.md"
+    "scripts/pb-ffi-0x38.patch"
   ],
   "scripts": {
     "build": "bash scripts/build.sh && pnpm run build:ts",
