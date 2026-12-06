@@ -1,6 +1,6 @@
 {
   "name": "@lsby/idris2-wasm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Idris 2 official type checker running on threaded Chez Scheme WebAssembly",
   "type": "module",
   "license": "MIT",

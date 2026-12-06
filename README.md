@@ -17,7 +17,7 @@
 从 [Releases](https://github.com/lsby/idris2-wasm/releases) 下载 `.tgz`（需要 Node.js 22+）：
 
 ```sh
-npm install ./lsby-idris2-wasm-0.1.0.tgz
+npm install ./lsby-idris2-wasm-0.2.0.tgz
 ```
 
 ```js
