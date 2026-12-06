@@ -21,7 +21,7 @@ const console = { log: send('out'), info: send('out'), debug: send('out'), warn:
 /**
  * 注册 Idris 2 游乐场扩展：
  * - 底部面板提供两个独立的原生标签页：「求值」与「运行」（启用 retainContextWhenHidden 避免切换闪烁）
- * - 状态栏提供 Idris 状态、版本与发布通道切换
+ * - 状态栏提供 Idris 状态、当前版本、版本切换（弹出快速选择）和 GitHub 仓库链接
  */
 export async function registerPlaygroundExtension(
   options: PlaygroundExtensionOptions,
@@ -50,7 +50,11 @@ export async function registerPlaygroundExtension(
           },
           {
             command: 'idris2.switchChannel',
-            title: 'Idris 2: 切换发布通道',
+            title: 'Idris 2: 切换游乐场版本',
+          },
+          {
+            command: 'idris2.openRepository',
+            title: 'Idris 2: 打开 GitHub 仓库',
           },
         ],
         viewsContainers: {
@@ -295,21 +299,43 @@ export async function registerPlaygroundExtension(
   versionItem.command = 'idris2.openReleaseUrl'
   versionItem.show()
 
-  const otherChannel = build.channel === 'dev' ? 'main' : 'dev'
+  // 站点上 /main/ 和 /dev/ 是两个并列目录；只有页面确实部署在其中一个下面时才能切换。
   if (
     location.pathname.endsWith(`/${build.channel}/`) ||
     location.pathname.endsWith(`/${build.channel}/index.html`)
   ) {
-    const switchUrl = new URL(`../${otherChannel}/`, document.baseURI).href
-    api.commands.registerCommand('idris2.switchChannel', () => {
-      location.href = switchUrl
+    const channels = [
+      { channel: 'main', description: '最新发布的正式版本' },
+      { channel: 'dev', description: 'dev 分支最近通过 CI 的构建' },
+    ] as const
+    api.commands.registerCommand('idris2.switchChannel', async () => {
+      const picked = await api.window.showQuickPick(
+        channels.map(({ channel, description }) => ({
+          label: channel === build.channel ? `$(check) ${channel}` : `$(blank) ${channel}`,
+          description: channel === build.channel ? `${description}（当前）` : description,
+          channel,
+        })),
+        { title: '切换游乐场版本', placeHolder: '选择要使用的版本' },
+      )
+      if (picked === undefined || picked.channel === build.channel) return
+      location.href = new URL(`../${picked.channel}/`, document.baseURI).href
     })
     const switchItem = api.window.createStatusBarItem(api.StatusBarAlignment.Right, 98)
-    switchItem.text = `切换到 ${otherChannel}`
-    switchItem.tooltip = otherChannel === 'dev' ? 'dev 分支最近通过 CI 的构建' : '最新发布的正式版本'
+    switchItem.text = '$(versions) 切换版本'
+    switchItem.tooltip = '在正式版（main）和开发版（dev）之间切换'
     switchItem.command = 'idris2.switchChannel'
     switchItem.show()
   }
+
+  const repoUrl = 'https://github.com/lsby/idris2-wasm'
+  api.commands.registerCommand('idris2.openRepository', () => {
+    window.open(repoUrl, '_blank', 'noopener')
+  })
+  const repoItem = api.window.createStatusBarItem(api.StatusBarAlignment.Right, 97)
+  repoItem.text = '$(github) GitHub'
+  repoItem.tooltip = `打开 GitHub 仓库：${repoUrl}`
+  repoItem.command = 'idris2.openRepository'
+  repoItem.show()
 
   return {
     setStatus(text: string) {
