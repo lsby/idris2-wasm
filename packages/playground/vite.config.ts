@@ -79,6 +79,70 @@ const vscodeDiffImportMetaUrlPlugin: EsbuildPlugin = {
   },
 }
 
+/**
+ * 面板（求值、运行）是 VS Code 的 webview：内容在 assets/ 下 index.html 与 fake.html 两层 iframe 里，
+ * 由 webview 自己的 service worker 管着（作用域 assets/，比 coi-serviceworker.js 更具体，所以它优先）。
+ * 那个 worker 只处理 vscode-resource 等跨源请求，同源请求直接走网络；GitHub Pages 不带 COOP/COEP，
+ * 跨源隔离的页面就拒绝显示这两层 iframe（“拒绝连接”）。开发服务器给所有响应都发了这些头，所以只在部署后出现。
+ * 构建时在 webview 的 service worker 末尾追加一个处理器，给同源响应补上和 coi-serviceworker.js 一样的头。
+ * Idris 的 Worker 脚本也在 assets/ 下，同样归这个 worker 管，所以 .cjs 的类型修正也要照搬。
+ * 原来的处理器只对跨源请求调用 respondWith，所以两者不会冲突。
+ */
+function webviewIsolationHeaders(): Plugin {
+  const 追加 = `
+;sw.addEventListener('fetch', (event) => {
+  const request = event.request
+  if (request.cache === 'only-if-cached' && request.mode !== 'same-origin') return
+  if (new URL(request.url).origin !== sw.origin) return
+  event.respondWith(fetch(request).then((response) => {
+    if (response.status === 0) return response
+    const headers = new Headers(response.headers)
+    headers.set('Cross-Origin-Opener-Policy', 'same-origin')
+    headers.set('Cross-Origin-Embedder-Policy', 'require-corp')
+    headers.set('Cross-Origin-Resource-Policy', 'cross-origin')
+    if (new URL(request.url).pathname.endsWith('.cjs')) headers.set('Content-Type', 'text/javascript')
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
+  }).catch(() => Response.error()))
+})
+`
+  return {
+    name: 'webview-isolation-headers',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      let 找到 = 0
+      for (const 文件 of Object.values(bundle)) {
+        if (文件.type !== 'asset' || !/(^|\/)service-worker-[^/]*\.js$/.test(文件.fileName)) continue
+        const 源码 = typeof 文件.source === 'string' ? 文件.source : new TextDecoder().decode(文件.source)
+        if (!源码.includes('resourceBaseAuthority')) continue
+        文件.source = 源码 + 追加
+        找到++
+      }
+      if (找到 !== 1) this.error(`expected one VS Code webview service worker in the bundle, found ${找到}`)
+    },
+  }
+}
+
+/**
+ * Vite 6 构建时会把 `const { a, b } = await import('x')` 改写成只取用到的导出，但它没看到后面还跟着
+ * `.then(n => n.main)`：textmate 后台分词拿到的变成 `{ a, b }.main`，也就是 undefined，控制台报
+ * “Cannot destructure property 'applyStateStackDiff'”，语法高亮的后台分词失败。
+ * 构建前把这一处改成 `(await import('x')).main`，就不再匹配 Vite 的改写规则。
+ */
+function fixTextMateDynamicImport(): Plugin {
+  const 原文 = /await import\('@codingame\/monaco-vscode-api\/_virtual\/main'\)\.then\(function \(n\) \{ return n\.main; \}\)/g
+  return {
+    name: 'fix-textmate-dynamic-import',
+    apply: 'build',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.includes('textMateWorkerTokenizerController')) return null
+      const 改后 = code.replace(原文, "(await import('@codingame/monaco-vscode-api/_virtual/main')).main")
+      if (改后 === code) this.error('textMateWorkerTokenizerController no longer matches the dynamic import pattern')
+      return { code: 改后, map: null }
+    },
+  }
+}
+
 export default defineConfig({
   base: './',
   resolve: {
@@ -107,5 +171,5 @@ export default defineConfig({
   define: {
     __PLAYGROUND_BUILD__: JSON.stringify(buildInfo),
   },
-  plugins: [copyIdrisRuntimeAssets()],
+  plugins: [copyIdrisRuntimeAssets(), webviewIsolationHeaders(), fixTextMateDynamicImport()],
 })
