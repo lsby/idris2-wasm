@@ -48,7 +48,9 @@ assert.equal((await session.load('Consumer.idr')).diagnostics.length, 1);
 console.log('Installed package runs a resident session');
 // 语言服务器命令：发送 initialize，确认返回能力后关闭。
 import { spawn } from 'node:child_process';
-let lsp = spawn(process.execPath, [new URL('./node_modules/@lsby/idris2-wasm/lib/lsp/node.js', import.meta.url).pathname, '--stdio']);
+import { fileURLToPath } from 'node:url';
+// fileURLToPath 而不是 URL.pathname：Windows 上 pathname 是 /C:/...，不是可用的路径。
+let lsp = spawn(process.execPath, [fileURLToPath(new URL('./node_modules/@lsby/idris2-wasm/lib/lsp/node.js', import.meta.url)), '--stdio']);
 let send = (message) => {
   let body = JSON.stringify({ jsonrpc: '2.0', ...message });
   lsp.stdin.write('Content-Length: ' + Buffer.byteLength(body) + '\\r\\n\\r\\n' + body);

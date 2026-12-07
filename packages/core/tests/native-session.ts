@@ -1,6 +1,6 @@
 // 原生 Chez 会话的测试：与 Wasm 会话逐例对照检查结论，核对运行时完整性，再用原生会话跑完整的会话用例。
 import assert from 'node:assert/strict'
-import { chmod, cp, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createNativeSession, findNativeRuntime } from '@lsby/idris2-wasm/node/native-session'
@@ -87,6 +87,37 @@ if (process.platform !== 'win32') {
   }
 }
 console.log(JSON.stringify({ 完整性: '改动的运行时被拒绝，没有可执行位时照常启动' }))
+
+// 非 ASCII 路径：运行时目录、会话临时目录与模块路径都含中文和空格。Windows 上 Chez 与 Idris 支持库
+// 必须用宽字符接口打开文件，用户名或项目路径含中文时才能工作。
+let 中文根目录 = await mkdtemp(path.join(tmpdir(), 'idris2-native-中文 '))
+let 原临时目录 = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP }
+try {
+  let 副本 = path.join(中文根目录, '运行时 目录')
+  await cp(运行时, 副本, { recursive: true })
+  let 临时 = path.join(中文根目录, '临时 文件')
+  await mkdir(临时)
+  for (let 名称 of ['TMPDIR', 'TEMP', 'TMP'] as const) process.env[名称] = 临时
+  let 会话 = createNativeSession({ runtimeDirectory: 副本 })
+  await 会话.setFiles({
+    '领域/颜色.idr': 'module 领域.颜色\n\npublic export\ndata 颜色 = 红 | 绿\n',
+    '用户.idr': 'module 用户\n\nimport 领域.颜色\n\n默认 : 颜色\n默认 = 红\n',
+  })
+  assert.deepEqual((await 会话.load('用户.idr')).diagnostics, [])
+  assert.equal((await 会话.typeAt('用户.idr', { line: 6, column: 1 }))?.name, '用户.默认')
+  await 会话.setFiles({ '用户.idr': 'module 用户\n\nimport 领域.颜色\n\n默认 : 颜色\n默认 = "红"\n' })
+  let 错误 = await 会话.load('用户.idr')
+  assert.equal(错误.diagnostics[0]?.location?.file, '用户.idr')
+  assert.equal(错误.diagnostics[0]?.location?.line, 6)
+  await 会话.dispose()
+} finally {
+  for (let [名称, 值] of Object.entries(原临时目录)) {
+    if (值 === undefined) delete process.env[名称]
+    else process.env[名称] = 值
+  }
+  await rm(中文根目录, { recursive: true, force: true })
+}
+console.log(JSON.stringify({ 非ASCII路径: '运行时、临时目录与模块路径含中文和空格时照常检查' }))
 
 process.env.IDRIS2_TEST_RUNTIME = 'native'
 await import('./suites/session.js')

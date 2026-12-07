@@ -41,7 +41,7 @@ export function nativeMachineType(): string | null {
  * 使用方把它列为可选依赖，解析它的 package.json，把旁边的 runtime 目录交给 createNativeSession。
  */
 export function nativeRuntimePackage(): string | null {
-  let 表: Record<string, string> = { 'linux-x64': 'linux-x64', 'linux-arm64': 'linux-arm64' }
+  let 表: Record<string, string> = { 'linux-x64': 'linux-x64', 'linux-arm64': 'linux-arm64', 'win32-x64': 'win32-x64' }
   let 平台 = 表[`${process.platform}-${process.arch}`]
   return 平台 === undefined ? null : `@lsby/idris2-wasm-native-${平台}`
 }
@@ -170,8 +170,14 @@ export function createNativeSession(options: SessionOptions & { runtimeDirectory
         copyFileSync(可执行文件, 进程文件)
         chmodSync(进程文件, 0o755)
       }
+      // Windows 按 PATH 查找 libidris2_support.dll。环境变量名不分大小写，沿用已有的写法（通常是 Path），
+      // 否则复制出的环境里会同时出现 Path 与 PATH，子进程拿到哪一个不确定。
       let 库路径变量 =
-        process.platform === 'win32' ? 'PATH' : process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH'
+        process.platform === 'win32'
+          ? (Object.keys(process.env).find((名称): boolean => 名称.toUpperCase() === 'PATH') ?? 'PATH')
+          : process.platform === 'darwin'
+            ? 'DYLD_LIBRARY_PATH'
+            : 'LD_LIBRARY_PATH'
       let 原值 = process.env[库路径变量]
       子进程 = spawn(
         进程文件,

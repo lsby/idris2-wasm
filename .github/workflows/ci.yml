@@ -5,7 +5,7 @@ name: Build, test and release
 # 所有提交：packages/core/package.json 的版本不能低于已发布的最高版本。
 # main：版本还必须比已有的 v* 标签都新（重跑同一提交除外），否则一开始就失败；
 # 检查通过后创建 GitHub Release（附 npm 包、游乐场 zip 和校验和），pages.yml 随后把它的游乐场部署到 /main/，
-# 接着通过 OIDC Trusted Publishing 把已校验的 npm 包（两个原生平台包在前，主包在后）发布到 npmjs.com。
+# 接着通过 OIDC Trusted Publishing 把已校验的 npm 包（三个原生平台包在前，主包在后）发布到 npmjs.com。
 # 指向 main 的 PR 也做同样的版本检查，合并前就能发现忘了改版本号。
 on:
   push:
@@ -190,7 +190,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # 原生检查器：在每个平台上用固定版本的工具链编译同一份 Checker.idr，与 Wasm 逐例对照后打成平台包。
+  # 原生检查器：在每个平台（Linux x64、Linux arm64、Windows x64）上用固定版本的工具链编译同一份 Checker.idr，
+  # 与 Wasm 逐例对照后打成平台包。Windows 上的步骤在 Git Bash 中运行。
   native:
     needs: build
     strategy:
@@ -201,6 +202,8 @@ jobs:
             platform: linux-x64
           - runner: ubuntu-24.04-arm
             platform: linux-arm64
+          - runner: windows-latest
+            platform: win32-x64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -251,7 +254,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: native-test-reports-${{ matrix.platform }}-${{ github.sha }}
+          name: test-reports-native-${{ matrix.platform }}-${{ github.sha }}
           path: packages/core/results/
           if-no-files-found: ignore
           retention-days: 14
@@ -274,14 +277,14 @@ jobs:
           path: release
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: native-linux-*-${{ github.sha }}
+          pattern: native-*-${{ github.sha }}
           path: release
           merge-multiple: true
       - name: Verify package checksums
         working-directory: release
         run: |
           sha256sum --check SHA256SUMS
-          test "$(compgen -G 'lsby-idris2-wasm-native-*.tgz' | wc -l)" -eq 2
+          test "$(compgen -G 'lsby-idris2-wasm-native-*.tgz' | wc -l)" -eq 3
           for sums in SHA256SUMS.native-*; do sha256sum --check "$sums"; cat "$sums" >> SHA256SUMS; done
           sha256sum --check SHA256SUMS
       - name: Create version release
@@ -328,7 +331,7 @@ jobs:
           path: release
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          pattern: native-linux-*-${{ github.sha }}
+          pattern: native-*-${{ github.sha }}
           path: release
           merge-multiple: true
       - name: Verify package checksums
@@ -357,7 +360,7 @@ jobs:
             fi
             npm publish "$tgz" --access public
           }
-          for platform in linux-x64 linux-arm64; do
+          for platform in linux-x64 linux-arm64 win32-x64; do
             publish "@lsby/idris2-wasm-native-${platform}" "release/lsby-idris2-wasm-native-${platform}-${VERSION}.tgz"
           done
           publish "@lsby/idris2-wasm" "release/lsby-idris2-wasm-${VERSION}.tgz"

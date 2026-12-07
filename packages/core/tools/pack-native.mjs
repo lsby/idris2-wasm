@@ -14,6 +14,7 @@ if (输出目录 === undefined) throw new Error('Usage: node tools/pack-native.m
 let 平台表 = {
   ta6le: { 平台: 'linux-x64', os: 'linux', cpu: 'x64' },
   tarm64le: { 平台: 'linux-arm64', os: 'linux', cpu: 'arm64' },
+  ta6nt: { 平台: 'win32-x64', os: 'win32', cpu: 'x64' },
 }
 let 核心包 = JSON.parse(readFileSync(path.join(核心目录, 'package.json'), 'utf8'))
 let 运行时列表 = Object.keys(平台表).filter((机器) => existsSync(path.join(核心目录, 'dist', 'chez-native', 机器)))
@@ -33,7 +34,7 @@ try {
   writeFileSync(
     path.join(包目录, 'README.md'),
     `# @lsby/idris2-wasm-native-${信息.平台}\n\n` +
-      `Native Chez Scheme build of the Idris 2 checker used by [@lsby/idris2-wasm](https://github.com/lsby/idris2-wasm) ${核心包.version} on ${信息.平台} (glibc 2.28 or newer).\n\n` +
+      `Native Chez Scheme build of the Idris 2 checker used by [@lsby/idris2-wasm](https://github.com/lsby/idris2-wasm) ${核心包.version} on ${信息.平台}${信息.os === 'linux' ? ' (glibc 2.28 or newer)' : ''}.\n\n` +
       'It has no code of its own. Resolve this package\'s `package.json` and pass the `runtime` directory next to it to ' +
       '`createNativeSession({ runtimeDirectory })` from `@lsby/idris2-wasm/node/native-session`. The session verifies every file ' +
       'and that the Idris and Chez revisions match the Wasm runtime of the same version.\n',
@@ -49,7 +50,7 @@ try {
         repository: 核心包.repository,
         os: [信息.os],
         cpu: [信息.cpu],
-        libc: ['glibc'],
+        ...(信息.os === 'linux' ? { libc: ['glibc'] } : {}),
         exports: { './package.json': './package.json' },
         files: ['runtime', 'licenses', 'README.md', 'LICENSE'],
       },
@@ -57,9 +58,11 @@ try {
       2,
     ) + '\n',
   )
-  let 文件名 = execFileSync('npm', ['pack', '--pack-destination', path.resolve(输出目录)], {
+  // Windows 上 npm 是 npm.cmd，需要经由 shell 启动；路径加引号以容纳空格。
+  let 文件名 = execFileSync('npm', ['pack', '--pack-destination', JSON.stringify(path.resolve(输出目录))], {
     cwd: 包目录,
     encoding: 'utf8',
+    shell: true,
   }).trim()
   console.log(path.join(path.resolve(输出目录), 文件名.split('\n').at(-1)))
 } finally {

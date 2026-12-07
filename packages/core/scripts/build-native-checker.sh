@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# 用原生 Chez 编译同一份 Checker.idr，生成供 Node 常驻会话使用的原生检查器。
+# 用原生 Chez 编译同一份 Checker.idr，生成供 Node 常驻会话使用的原生检查器。Linux 与 Windows（Git Bash）通用。
 #
 # 输入是一套与 Wasm 构建固定版本完全相同的原生工具链（Idris 2 与 Chez Scheme 的提交见 versions.sh）：
 #   AXIOM_NATIVE_IDRIS_PREFIX  Idris 安装前缀，含 bin/idris2_app/idris2.so 与 idris2-0.8.0/
 #                              （完整构建的 $AXIOM_BUILD_ROOT/idris-install，或 portable-idris2 的 idris2/）
-#   AXIOM_NATIVE_CHEZ_HOME     Chez 安装目录，含 bin/scheme 与 lib/csv10.4.1/<机器类型>/
+#   AXIOM_NATIVE_CHEZ_HOME     Chez 目录：安装布局（bin/scheme 与 lib/csv10.4.1/<机器类型>/），
+#                              或构建目录布局（bin/<机器类型>/scheme.exe 与 boot/<机器类型>/，portable-idris2 的 Windows 包）
 #   AXIOM_SOURCE_CACHE         可选，含 Idris2/ 的本地 Git 仓库；未设置时从 GitHub 浅克隆
 # 输出到 ${AXIOM_DIST_DIR:-dist}/chez-native/<机器类型>/，目录必须尚不存在。
 #
@@ -18,51 +19,87 @@ project_dir=$(cd -- "${AXIOM_PROJECT_ROOT:-$script_dir/..}" && pwd -P)
 source "$script_dir/versions.sh"
 source "$script_dir/log-helper.sh"
 
-idris_prefix=$(cd -- "${AXIOM_NATIVE_IDRIS_PREFIX:?请设置 AXIOM_NATIVE_IDRIS_PREFIX}" && pwd -P)
-chez_home=$(cd -- "${AXIOM_NATIVE_CHEZ_HOME:?请设置 AXIOM_NATIVE_CHEZ_HOME}" && pwd -P)
-dist_dir=${AXIOM_DIST_DIR:-$project_dir/dist}
-scheme="$chez_home/bin/scheme"
-idris_app="$idris_prefix/bin/idris2_app"
-idris_lib="$idris_prefix/idris2-0.8.0"
-
 fail() {
   printf '%s\n' "$1" >&2
   exit 1
 }
 
-[[ -x "$scheme" ]] || fail "找不到 Chez：$scheme"
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) windows=true ;;
+  *) windows=false ;;
+esac
+# 交给原生程序（Chez、Idris）的路径：Windows 上换成 C:/... 形式，Linux 上原样。
+native_path() {
+  if [[ $windows == true ]]; then cygpath -m "$1"; else printf '%s' "$1"; fi
+}
+
+idris_prefix=$(cd -- "${AXIOM_NATIVE_IDRIS_PREFIX:?请设置 AXIOM_NATIVE_IDRIS_PREFIX}" && pwd -P)
+chez_home=$(cd -- "${AXIOM_NATIVE_CHEZ_HOME:?请设置 AXIOM_NATIVE_CHEZ_HOME}" && pwd -P)
+dist_dir=${AXIOM_DIST_DIR:-$project_dir/dist}
+idris_app="$idris_prefix/bin/idris2_app"
+idris_lib="$idris_prefix/idris2-0.8.0"
+if [[ $windows == true ]]; then
+  exe_suffix=.exe
+  support_library=libidris2_support.dll
+else
+  exe_suffix=
+  support_library=libidris2_support.so
+fi
+
 [[ -f "$idris_app/idris2.so" ]] || fail "找不到 Idris 编译器：$idris_app/idris2.so"
 [[ -d "$idris_lib/prelude-0.8.0" && -d "$idris_lib/base-0.8.0" ]] || fail "Idris 前缀中没有 0.8.0 标准库：$idris_lib"
 
 # Chez：只能有一种机器类型，修订号必须与固定提交一致。
 shopt -s nullglob
-machine_dirs=("$chez_home"/lib/csv10.4.1/*/)
+if [[ -f "$chez_home/bin/scheme$exe_suffix" ]]; then
+  machine_dirs=("$chez_home"/lib/csv10.4.1/*/)
+  layout_root="$chez_home/lib/csv10.4.1"
+else
+  machine_dirs=("$chez_home"/bin/*/)
+  layout_root="$chez_home/bin"
+fi
 shopt -u nullglob
-[[ ${#machine_dirs[@]} -eq 1 ]] || fail "期望 $chez_home/lib/csv10.4.1 下恰好一种机器类型，实际 ${#machine_dirs[@]} 种"
+[[ ${#machine_dirs[@]} -eq 1 ]] || fail "期望 $layout_root 下恰好一种机器类型，实际 ${#machine_dirs[@]} 种"
 machine=$(basename -- "${machine_dirs[0]}")
-boot_dir="$chez_home/lib/csv10.4.1/$machine"
+if [[ -f "$chez_home/bin/scheme$exe_suffix" ]]; then
+  scheme="$chez_home/bin/scheme$exe_suffix"
+  boot_dir="$chez_home/lib/csv10.4.1/$machine"
+else
+  scheme="$chez_home/bin/$machine/scheme$exe_suffix"
+  boot_dir="$chez_home/boot/$machine"
+fi
+[[ -f "$scheme" ]] || fail "找不到 Chez：$scheme"
 for boot in petite.boot scheme.boot revision; do
   [[ -f "$boot_dir/$boot" ]] || fail "Chez 缺少 $boot_dir/$boot"
 done
-chez_revision=$(head -n 1 "$boot_dir/revision" | tr -d "[:space:]")
+chez_revision=$(head -n 1 "$boot_dir/revision" | tr -d '[:space:]')
 [[ "$chez_revision" == "$CHEZ_REVISION" ]] || fail "Chez 修订号 $chez_revision 与固定的 $CHEZ_REVISION 不一致"
-chez_version=$(printf '(display (scheme-version))' | "$scheme" -q)
+chez_version=$(printf '(display (scheme-version))' | "$scheme" -q -b "$(native_path "$boot_dir/petite.boot")" -b "$(native_path "$boot_dir/scheme.boot")" | tr -d '\r')
 [[ "$chez_version" == *'10.4.1'* ]] || fail "Chez 版本不是 10.4.1：$chez_version"
 
+work=$(mktemp -d "${TMPDIR:-/tmp}/idris2-native-checker.XXXXXX")
+trap 'printf "构建失败，日志与中间文件保留在 %s\n" "$work" >&2' ERR
+
 # 直接用这套 Chez 运行 Idris 编译器，不经过各发行版自带的启动脚本（它们可能固定 CHEZ 等变量）。
-# CHEZ 指向 true：Idris 只生成 Scheme 源码，不调用 Chez 编译（见文件开头的说明）。
+# CHEZ 指向什么也不做的命令：Idris 只生成 Scheme 源码，不调用 Chez 编译（见文件开头的说明）。
+# Windows 上 Idris 经 cmd 调用它，所以用一个空的 .cmd。
+if [[ $windows == true ]]; then
+  printf '@exit /b 0\r\n' > "$work/noop.cmd"
+  noop=$(cygpath -w "$work/noop.cmd")
+else
+  noop=$(command -v true)
+fi
 run_idris() {
-  env IDRIS2_PREFIX="$idris_prefix" LD_LIBRARY_PATH="$idris_app${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-    CHEZ="$(command -v true)" "$scheme" --program "$idris_app/idris2.so" "$@"
+  env IDRIS2_PREFIX="$(native_path "$idris_prefix")" \
+    LD_LIBRARY_PATH="$idris_app${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" PATH="$idris_app:$PATH" CHEZ="$noop" \
+    "$scheme" -b "$(native_path "$boot_dir/petite.boot")" -b "$(native_path "$boot_dir/scheme.boot")" \
+    --program "$(native_path "$idris_app/idris2.so")" "$@"
 }
-idris_version=$(run_idris --version)
+idris_version=$(run_idris --version | tr -d '\r')
 [[ "$idris_version" == 'Idris 2, version 0.8.0' ]] || fail "Idris 版本不是 0.8.0：$idris_version"
 
 dest="$dist_dir/chez-native/$machine"
 [[ ! -e "$dest" ]] || fail "输出目录已存在，请先删除：$dest"
-
-work=$(mktemp -d "${TMPDIR:-/tmp}/idris2-native-checker.XXXXXX")
-trap 'printf "构建失败，日志与中间文件保留在 %s\n" "$work" >&2' ERR
 
 # Idris 源码：Checker 直接组合编译器的公开模块，需要与工具链同一提交的源码。
 if [[ -n ${AXIOM_SOURCE_CACHE:-} ]]; then
@@ -77,7 +114,7 @@ src="$work/idris/src"
 {
   printf -- '-- @generated\nmodule IdrisPaths\n'
   printf 'export idrisVersion : ((Nat,Nat,Nat), String); idrisVersion = ((0,8,0), "")\n'
-  printf 'export yprefix : String; yprefix="%s"\n' "$idris_prefix"
+  printf 'export yprefix : String; yprefix="%s"\n' "$(native_path "$idris_prefix")"
 } > "$src/IdrisPaths.idr"
 cp "$project_dir/checker/Checker.idr" "$src/Checker.idr"
 
@@ -85,13 +122,13 @@ cp "$project_dir/checker/Checker.idr" "$src/Checker.idr"
   cd "$src"
   run_logged "$work/idris-checker.log" "用 Idris 生成检查器的 Scheme 源码" \
     run_idris -p network --cg chez-sep \
-    --build-dir "$work/build" --output-dir "$work/out" -o checker Checker.idr
+    --build-dir "$(native_path "$work/build")" --output-dir "$(native_path "$work/out")" -o checker Checker.idr
 )
 if grep -E 'Error:|compiling hole' "$work/idris-checker.log"; then
   fail "生成检查器失败，见 $work/idris-checker.log"
 fi
 app="$work/out/checker_app"
-[[ -s "$app/mainprog.ss" && -s "$app/support.ss" && -s "$app/libidris2_support.so" ]] || fail "Idris 没有生成完整的检查器源码：$app"
+[[ -s "$app/mainprog.ss" && -s "$app/support.ss" && -s "$app/$support_library" ]] || fail "Idris 没有生成完整的检查器源码：$app"
 find "$app" -name '*.so' ! -name 'libidris2_support.so' -delete
 
 cat > "$work/compile.ss" <<'EOF'
@@ -101,7 +138,8 @@ EOF
 (
   cd "$app"
   run_logged "$work/chez-compile.log" "用 Chez 编译检查器 ($machine, optimize-level 2)" \
-    "$scheme" -q --libdirs . --script "$work/compile.ss"
+    "$scheme" -q -b "$(native_path "$boot_dir/petite.boot")" -b "$(native_path "$boot_dir/scheme.boot")" \
+    --libdirs . --script "$(native_path "$work/compile.ss")"
 )
 for source_file in "$app"/*.ss; do
   object="${source_file%.ss}.so"
@@ -109,31 +147,12 @@ for source_file in "$app"/*.ss; do
 done
 
 mkdir -p "$dest/chez/bin" "$dest/chez/lib/csv10.4.1/$machine" "$dest/checker"
-cp "$scheme" "$dest/chez/bin/scheme"
+cp "$scheme" "$dest/chez/bin/scheme$exe_suffix"
 cp "$boot_dir/petite.boot" "$boot_dir/scheme.boot" "$dest/chez/lib/csv10.4.1/$machine/"
 cp "$app"/*.so "$dest/checker/"
+[[ $windows == false ]] || cp "$app/$support_library" "$dest/checker/"
 
-python3 - "$dest" "$machine" "$IDRIS_REVISION" "$CHEZ_REVISION" <<'EOF'
-import hashlib, json, os, sys
-dest, machine, idris_revision, chez_revision = sys.argv[1:5]
-files = {}
-for directory, _, names in os.walk(dest):
-    for name in sorted(names):
-        path = os.path.join(directory, name)
-        relative = os.path.relpath(path, dest).replace(os.sep, '/')
-        with open(path, 'rb') as handle:
-            files[relative] = hashlib.sha256(handle.read()).hexdigest()
-info = {
-    'machine': machine,
-    'idris': {'version': '0.8.0', 'revision': idris_revision},
-    'chez': {'version': '10.4.1', 'revision': chez_revision},
-    'optimizeLevel': 2,
-    'files': dict(sorted(files.items())),
-}
-with open(os.path.join(dest, 'build-info.json'), 'w') as handle:
-    json.dump(info, handle, indent=2)
-    handle.write('\n')
-EOF
+node "$project_dir/tools/native-build-info.mjs" "$(native_path "$dest")" "$machine" "$IDRIS_REVISION" "$CHEZ_REVISION"
 
 trap - ERR
 rm -rf "$work"
