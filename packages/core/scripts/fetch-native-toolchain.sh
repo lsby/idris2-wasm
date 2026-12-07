@@ -22,7 +22,8 @@ esac
 mkdir -p "$dest"
 archive="$dest.download.${asset##*.}"
 curl --fail --location --silent --show-error --retry 3 --output "$archive" "$PORTABLE_IDRIS2_URL/$asset"
-actual=$(sha256sum "$archive" | cut -d ' ' -f 1)
+# 从标准输入读：文件名含反斜杠（Windows 路径）时，sha256sum 会在输出前加一个反斜杠。
+actual=$(sha256sum < "$archive" | cut -d " " -f 1)
 if [[ "$actual" != "$expected" ]]; then
   printf '%s 的 SHA-256 是 %s，与固定的 %s 不一致\n' "$asset" "$actual" "$expected" >&2
   exit 1
