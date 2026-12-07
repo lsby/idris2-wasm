@@ -4,7 +4,8 @@ name: Build, test and release
 # dev：另外上传开发版游乐场（artifact playground-dev），由 pages.yml 部署到 /dev/。
 # 所有提交：packages/core/package.json 的版本不能低于已发布的最高版本。
 # main：版本还必须比已有的 v* 标签都新（重跑同一提交除外），否则一开始就失败；
-# 检查通过后创建 GitHub Release（附 npm 包、游乐场 zip 和校验和），pages.yml 随后把它的游乐场部署到 /main/。
+# 检查通过后创建 GitHub Release（附 npm 包、游乐场 zip 和校验和），pages.yml 随后把它的游乐场部署到 /main/，
+# 接着通过 OIDC Trusted Publishing 把已校验的 npm 包发布到 npmjs.com。
 # 指向 main 的 PR 也做同样的版本检查，合并前就能发现忘了改版本号。
 on:
   push:
@@ -309,3 +310,38 @@ jobs:
           if [[ "$RELEASE_TAG" == *-* ]]; then prerelease+=(--prerelease); fi
           gh release create "$RELEASE_TAG" release/*.tgz release/*.zip release/SHA256SUMS \
             --target "$TARGET_SHA" --title "$RELEASE_TAG" --generate-notes "${prerelease[@]}"
+
+  publish-npm:
+    needs: [build, release]
+    if: needs.build.outputs.release == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: package-${{ github.sha }}
+          path: release
+      - name: Verify package checksums
+        working-directory: release
+        run: sha256sum --check SHA256SUMS
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Ensure latest npm for OIDC trusted publishing
+        run: npm install -g npm@latest
+      - name: Publish package to npm
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          tgz=$(echo release/*.tgz)
+          test -f "$tgz"
+          if npm view "@lsby/idris2-wasm@${VERSION}" version >/dev/null 2>&1; then
+            echo "@lsby/idris2-wasm@${VERSION} already exists on npm; skipping publish."
+            exit 0
+          fi
+          npm publish "$tgz" --access public
