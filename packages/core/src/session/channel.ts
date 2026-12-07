@@ -57,6 +57,26 @@ export function 创建发送器(通道: SharedArrayBuffer): (消息: 通道消�
   }
 }
 
+function 读取一块(控制: Int32Array, 数据区: Uint8Array, 块: Uint8Array[]): boolean {
+  let 长度 = Atomics.load(控制, 1)
+  let 最后一块 = Atomics.load(控制, 2) === 1
+  块.push(数据区.slice(0, 长度))
+  Atomics.store(控制, 0, 空)
+  Atomics.notify(控制, 0)
+  return 最后一块
+}
+
+function 解码(块: readonly Uint8Array[]): 通道消息 {
+  let 总长 = 块.reduce((和, 当前): number => 和 + 当前.length, 0)
+  let 全部 = new Uint8Array(总长)
+  let 位置 = 0
+  for (let 当前 of 块) {
+    全部.set(当前, 位置)
+    位置 += 当前.length
+  }
+  return JSON.parse(new TextDecoder().decode(全部)) as 通道消息
+}
+
 /** 工作线程端：阻塞直到收到一条完整消息。 */
 export function 创建接收器(通道: SharedArrayBuffer): () => 通道消息 {
   let 控制 = new Int32Array(通道, 0, 3)
@@ -65,21 +85,24 @@ export function 创建接收器(通道: SharedArrayBuffer): () => 通道消息 {
     let 块: Uint8Array[] = []
     for (;;) {
       Atomics.wait(控制, 0, 空)
-      let 长度 = Atomics.load(控制, 1)
-      let 最后一块 = Atomics.load(控制, 2) === 1
-      块.push(数据区.slice(0, 长度))
-      Atomics.store(控制, 0, 空)
-      Atomics.notify(控制, 0)
-      if (最后一块 === true) break
+      if (读取一块(控制, 数据区, 块) === true) return 解码(块)
     }
-    let 总长 = 块.reduce((和, 当前): number => 和 + 当前.length, 0)
-    let 全部 = new Uint8Array(总长)
-    let 位置 = 0
-    for (let 当前 of 块) {
-      全部.set(当前, 位置)
-      位置 += 当前.length
+  }
+}
+
+/**
+ * 不能阻塞的接收端（例如 Node 主线程上驱动原生检查器子进程的宿主）：异步等待下一条完整消息。
+ * 等待用 Atomics.waitAsync，不会阻止进程退出。
+ */
+export function 创建异步接收器(通道: SharedArrayBuffer): () => Promise<通道消息> {
+  let 控制 = new Int32Array(通道, 0, 3)
+  let 数据区 = new Uint8Array(通道, 头长度)
+  return async (): Promise<通道消息> => {
+    let 块: Uint8Array[] = []
+    for (;;) {
+      while (Atomics.load(控制, 0) !== 有数据) await 等待变化(控制, 空)
+      if (读取一块(控制, 数据区, 块) === true) return 解码(块)
     }
-    return JSON.parse(new TextDecoder().decode(全部)) as 通道消息
   }
 }
 

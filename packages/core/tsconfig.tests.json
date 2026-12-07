@@ -5,7 +5,8 @@
     "noEmit": true,
     "paths": {
       "@lsby/idris2-wasm": ["./src/index.ts"],
-      "@lsby/idris2-wasm/node/session": ["./src/node/session.ts"]
+      "@lsby/idris2-wasm/node/session": ["./src/node/session.ts"],
+      "@lsby/idris2-wasm/node/native-session": ["./src/node/native-session.ts"]
     }
   },
   "include": ["tests/**/*.ts"]

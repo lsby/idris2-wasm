@@ -26,7 +26,11 @@ export type 会话文件系统 = {
 
 export const 工作目录 = '/work'
 
-export function 创建文件应用器(文件系统: 会话文件系统): (写入: Record<string, string>, 删除: string[]) => void {
+/** 把文件更新写进 根目录（默认是 Wasm 虚拟文件系统的工作目录；原生检查器使用真实的临时目录）。 */
+export function 创建文件应用器(
+  文件系统: 会话文件系统,
+  根目录: string = 工作目录,
+): (写入: Record<string, string>, 删除: string[]) => void {
   return (写入, 删除): void => {
     let 尝试删除 = (目标: string): void => {
       try {
@@ -37,19 +41,19 @@ export function 创建文件应用器(文件系统: 会话文件系统): (写入
     }
     let 版本目录: string[] = []
     try {
-      版本目录 = 文件系统.readdir(工作目录 + '/build/ttc').filter((名称): boolean => 名称 !== '.' && 名称 !== '..')
+      版本目录 = 文件系统.readdir(根目录 + '/build/ttc').filter((名称): boolean => 名称 !== '.' && 名称 !== '..')
     } catch {
       // 还没有构建过。
     }
     for (let 路径 of 删除) {
-      尝试删除(工作目录 + '/' + 路径)
+      尝试删除(根目录 + '/' + 路径)
       // 同时删除构建产物，否则 Idris 会把残留的 TTC 当作库模块继续导入。
       let 模块 = 路径.replace(/\.idr$/, '')
       for (let 版本 of 版本目录)
-        for (let 后缀 of ['.ttc', '.ttm']) 尝试删除(`${工作目录}/build/ttc/${版本}/${模块}${后缀}`)
+        for (let 后缀 of ['.ttc', '.ttm']) 尝试删除(`${根目录}/build/ttc/${版本}/${模块}${后缀}`)
     }
     for (let [路径, 内容] of Object.entries(写入)) {
-      let 目标 = 工作目录 + '/' + 路径
+      let 目标 = 根目录 + '/' + 路径
       文件系统.mkdirTree(目标.slice(0, 目标.lastIndexOf('/')))
       文件系统.writeFile(目标, 内容)
     }

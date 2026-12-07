@@ -28,6 +28,10 @@
       "types": "./lib/node/session.d.ts",
       "import": "./lib/node/session.js"
     },
+    "./node/native-session": {
+      "types": "./lib/node/native-session.d.ts",
+      "import": "./lib/node/native-session.js"
+    },
     "./dist/*": "./dist/*"
   },
   "bin": {
@@ -44,6 +48,7 @@
     "dist/support",
     "dist/licenses",
     "dist/build-info.json",
+    "dist/chez-native",
     "scripts/pb-ffi-0x38.patch"
   ],
   "scripts": {
@@ -53,6 +58,7 @@
     "build:all": "node tools/build-ts.mjs --preflight && pnpm run build:wasm && pnpm run build:ts",
     "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "test": "pnpm run build:ts && tsx tests/node.ts",
+    "test:native": "pnpm run build:ts && tsx tests/native-session.ts",
     "test:browser": "tsx tests/browser.ts && tsx tests/browser-session.ts",
     "test:package": "node tools/test-package.mjs",
     "prepack": "pnpm run build:ts && node tools/verify-dist.mjs"

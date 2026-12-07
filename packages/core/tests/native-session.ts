@@ -1,0 +1,77 @@
+// 原生 Chez 会话的测试：与 Wasm 会话逐例对照检查结论，核对运行时完整性，再用原生会话跑完整的会话用例。
+import assert from 'node:assert/strict'
+import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { createNativeSession, findNativeRuntime } from '@lsby/idris2-wasm/node/native-session'
+import { 创建Node会话 } from '@lsby/idris2-wasm/node/session'
+import { 验证案例列表 } from './helpers/cases.js'
+
+let 运行时 = findNativeRuntime()
+if (运行时 === null)
+  throw new Error('当前平台没有原生运行时（dist/chez-native/<机器类型>），请先运行 scripts/build-native-checker.sh')
+
+// 检查器运行时的原语决定证明中的计算结果：字符串按码点计长、Int 是 64 位、BitsN 按位宽回绕。
+// 换成其他后端（Node、RefC）时这些结论会变，原生 Chez 必须与 Wasm 中的 Chez 一致。
+let 语义案例 = [
+  { 名称: 'StrLenCodepoints', 正文: 't : Prelude.String.length "你好" = 2\nt = Refl', 接受: true },
+  { 名称: 'StrLenBytes', 正文: 't : Prelude.String.length "你好" = 6\nt = Refl', 接受: false },
+  { 名称: 'StrLenEmoji', 正文: 't : Prelude.String.length "😀" = 1\nt = Refl', 接受: true },
+  { 名称: 'StrLenUtf16', 正文: 't : Prelude.String.length "😀" = 2\nt = Refl', 接受: false },
+  { 名称: 'IntNot32', 正文: 't : the Int (2147483647 + 1) = 2147483648\nt = Refl', 接受: true },
+  { 名称: 'IntWrap32', 正文: 't : the Int (2147483647 + 1) = -2147483648\nt = Refl', 接受: false },
+  {
+    名称: 'IntWrap64',
+    正文: 't : the Int (9223372036854775807 + 1) = -9223372036854775808\nt = Refl',
+    接受: true,
+  },
+  {
+    名称: 'IntegerBig',
+    正文: 't : the Integer (9223372036854775807 + 1) = 9223372036854775808\nt = Refl',
+    接受: true,
+  },
+  { 名称: 'Bits8Wrap', 正文: 't : the Bits8 (255 + 1) = 0\nt = Refl', 接受: true },
+  { 名称: 'SubstrEmoji', 正文: 't : substr 1 1 "a😀b" = "😀"\nt = Refl', 接受: true },
+  { 名称: 'UnpackChinese', 正文: "t : unpack \"你好\" = ['你', '好']\nt = Refl", 接受: true },
+]
+
+let 原生会话 = createNativeSession({ timeoutMs: 120000 })
+let Wasm会话 = 创建Node会话({ timeoutMs: 120000 })
+let 文件: Record<string, string> = {}
+for (let 案例 of [...验证案例列表, ...语义案例]) 文件[`${案例.名称}.idr`] = `module ${案例.名称}\n${案例.正文}\n`
+await 原生会话.setFiles(文件)
+await Wasm会话.setFiles(文件)
+let 对照: { 名称: string; 原生毫秒: number; Wasm毫秒: number }[] = []
+for (let 案例 of [...验证案例列表, ...语义案例]) {
+  let 计时加载 = async (会话: typeof 原生会话): Promise<{ 接受: boolean; 毫秒: number }> => {
+    let 开始 = performance.now()
+    let 结果 = await 会话.load(`${案例.名称}.idr`)
+    return {
+      接受: 结果.diagnostics.every((诊断): boolean => 诊断.severity !== 'error'),
+      毫秒: Math.round(performance.now() - 开始),
+    }
+  }
+  let 原生 = await 计时加载(原生会话)
+  let Wasm = await 计时加载(Wasm会话)
+  assert.equal(原生.接受, Wasm.接受, `${案例.名称}: 原生与 Wasm 的结论不同`)
+  assert.equal(原生.接受, 案例.接受, `${案例.名称}: 结论与预期不符`)
+  对照.push({ 名称: 案例.名称, 原生毫秒: 原生.毫秒, Wasm毫秒: Wasm.毫秒 })
+}
+await 原生会话.dispose()
+await Wasm会话.dispose()
+console.log(JSON.stringify({ 对照案例数: 对照.length, 对照 }))
+
+// 运行时文件被改动时拒绝启动，不退回其他运行时。
+let 篡改目录 = await mkdtemp(path.join(tmpdir(), 'idris2-native-tamper-'))
+try {
+  let 副本 = path.join(篡改目录, path.basename(运行时))
+  await cp(运行时, 副本, { recursive: true })
+  await writeFile(path.join(副本, 'checker', 'support.so'), 'tampered')
+  assert.throws(() => createNativeSession({ runtimeDirectory: 副本 }), /was modified: checker\/support\.so/)
+} finally {
+  await rm(篡改目录, { recursive: true, force: true })
+}
+console.log(JSON.stringify({ 完整性: '改动的运行时被拒绝' }))
+
+process.env.IDRIS2_TEST_RUNTIME = 'native'
+await import('./suites/session.js')

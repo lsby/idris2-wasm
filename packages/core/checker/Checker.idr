@@ -123,13 +123,20 @@ warningJson w = do
 currentWarnings : {auto c : Ref Ctxt Defs} -> Core (List Warning)
 currentWarnings = reverse . warnings <$> get Ctxt
 
+-- 每行协议输出后立即刷新。原生运行时的 stdout 接到管道时是块缓冲，不刷新的话宿主要等缓冲区满或进程退出
+-- 才能读到这一行；Wasm 运行时逐行回调，刷新对它没有影响。
+protocolLine : String -> IO ()
+protocolLine line = do
+  putStrLn line
+  fflush stdout
+
 emitDiagnostic : {auto c : Ref Ctxt Defs} ->
                  {auto s : Ref Syn SyntaxInfo} ->
                  {auto o : Ref ROpts REPLOpts} ->
                  String -> Error -> Core ()
 emitDiagnostic phase err = do
   json <- diagnosticJson phase err
-  coreLift $ putStrLn ("AXIOM_DIAGNOSTIC " ++ json)
+  coreLift $ protocolLine ("AXIOM_DIAGNOSTIC " ++ json)
 
 -- Idris.REPL.prepareExp 在 0.8.0 中未导出；以下步骤与它相同（REPL 局部声明为空）。
 prepareMain : {auto c : Ref Ctxt Defs} ->
@@ -147,6 +154,11 @@ prepareMain = do
   compileAndInlineAll
   pure erased
 
+-- 代码生成的输出目录。Wasm 运行时写在虚拟文件系统的 /out；原生检查器运行在真实文件系统上，
+-- 由宿主通过 AXIOM_OUTPUT_DIR 给出会话自己的临时目录。
+outputDir : Core String
+outputDir = pure (fromMaybe "/out" !(coreLift (getEnv "AXIOM_OUTPUT_DIR")))
+
 generate : {auto c : Ref Ctxt Defs} ->
            {auto s : Ref Syn SyntaxInfo} ->
            {auto m : Ref MD Metadata} ->
@@ -154,12 +166,12 @@ generate : {auto c : Ref Ctxt Defs} ->
            {auto o : Ref ROpts REPLOpts} ->
            Codegen -> String -> Core ()
 generate cg outfile = do
-  setOutputDir (Just "/out")
+  setOutputDir (Just !outputDir)
   -- 与 `idris2 -o` 相同：编译当前主模块中的 main。
   tm <- prepareMain
   Just path <- compile cg tm outfile
     | Nothing => throw (InternalError "Code generation produced no output")
-  coreLift $ putStrLn ("AXIOM_OUTPUT " ++ path)
+  coreLift $ protocolLine ("AXIOM_OUTPUT " ++ path)
 
 checkFile : String -> String -> Maybe (Codegen, String) -> Core ()
 checkFile libraryDir inputFile output = do
@@ -178,7 +190,7 @@ checkFile libraryDir inputFile output = do
   mods <- getBuildMods EmptyFC [] inputFile
   errors <- buildMods EmptyFC 1 (length mods) mods
   traverse_ (\w => do json <- warningJson w
-                      coreLift (putStrLn ("AXIOM_DIAGNOSTIC " ++ json)))
+                      coreLift (protocolLine ("AXIOM_DIAGNOSTIC " ++ json)))
             !currentWarnings
   case errors of
     [] => do
@@ -195,7 +207,7 @@ checkFile libraryDir inputFile output = do
             coreLift $ putStrLn (show !(display err))
             emitDiagnostic "codegen" err
             coreLift (exitWith (ExitFailure 1))
-      coreLift (putStrLn "AXIOM_CHECK_ACCEPTED")
+      coreLift (protocolLine "AXIOM_CHECK_ACCEPTED")
     _ => do
       traverse_ (emitDiagnostic "check") errors
       coreLift (exitWith (ExitFailure 1))
@@ -209,7 +221,7 @@ failWith : String -> String
 failWith message = "\"ok\":false,\"error\":" ++ jsonString message
 
 respond : String -> String -> Core ()
-respond ident body = coreLift $ putStrLn ("AXIOM_RESPONSE {\"id\":" ++ ident ++ "," ++ body ++ "}")
+respond ident body = coreLift $ protocolLine ("AXIOM_RESPONSE {\"id\":" ++ ident ++ "," ++ body ++ "}")
 
 diagnosticsResult : List String -> String
 diagnosticsResult items = "{\"diagnostics\":[" ++ joinBy "," items ++ "]}"
@@ -581,7 +593,7 @@ compileJson : {auto c : Ref Ctxt Defs} ->
               {auto o : Ref ROpts REPLOpts} ->
               Core String
 compileJson = do
-  setOutputDir (Just "/out")
+  setOutputDir (Just !outputDir)
   tm <- prepareMain
   Just path <- compile codegenJavascript tm "main.js"
     | Nothing => throw (InternalError "Code generation produced no output")
@@ -787,7 +799,7 @@ serve libraryDir = do
   addExtraDir (libraryDir ++ "/prelude-0.8.0")
   addExtraDir (libraryDir ++ "/base-0.8.0")
   addDataDir (libraryDir ++ "/support")
-  coreLift (putStrLn "AXIOM_READY")
+  coreLift (protocolLine "AXIOM_READY")
   serveLoop
 
 usage : String

@@ -147,3 +147,18 @@ new Function('console', javascript)({ log: (text) => output.append(text) })
 ```
 
 有错误或缺少 `main` 时 Promise 拒绝，消息来自 Idris。
+
+## 原生 Chez 会话（`createNativeSession`）
+
+在 Node.js 中，同一份检查器还可以跑在原生 Chez 上：Idris 与 Chez 的提交、`Checker.idr` 和标准库 TTC 都与 Wasm 版本相同，只是检查器作为子进程以机器码执行，不经过 pb 字节码解释，因此快一个数量级。会话接口与 `getSession` 返回的 `IdrisSession` 完全相同：
+
+```js
+import { createNativeSession, findNativeRuntime } from '@lsby/idris2-wasm/node/native-session'
+
+let session = findNativeRuntime() === null ? getSession() : createNativeSession()
+```
+
+- 原生运行时放在 `dist/chez-native/<机器类型>/`（`ta6le`、`tarm64le`、`ta6osx`、`tarm64osx`、`ta6nt`），由 `scripts/build-native-checker.sh` 生成。`findNativeRuntime()` 在当前平台没有时返回 `null`；`createNativeSession({ runtimeDirectory })` 可以指定其他目录。
+- 启动前核对运行时：机器类型与当前平台一致，Idris 与 Chez 的提交与 Wasm 运行时相同，每个文件的 SHA-256 与 `build-info.json` 一致。任何一项不符都抛出错误，不会改用 Wasm；是否回退由调用方决定。
+- 源文件写在每个实例独立的临时目录中，实例重启或会话关闭时删除；标准库直接引用包内的 TTC。
+- 检查器运行时的原语决定证明中的计算结果（字符串按码点计长、`Int` 为 64 位、`BitsN` 按位宽回绕）。原生 Chez 与 Wasm 中的 Chez 是同一实现，`pnpm run test:native` 逐例对照两者对全部语言案例的结论。

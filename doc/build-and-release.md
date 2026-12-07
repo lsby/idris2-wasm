@@ -26,11 +26,25 @@ pnpm run test:playground
 
 检查器入口位于 [packages/core/checker/Checker.idr](https://github.com/lsby/idris2-wasm/blob/main/packages/core/checker/Checker.idr)。一次性检查调用官方 `Idris.ModTree.buildDeps`；常驻模式用同一模块的公开函数（`getBuildMods`、`buildMods`、`ProcessIdr.process`）组合加载流程，省去 `buildDeps` 成功后把入口 TTC 连同全部导入重新读回的步骤，检查结果相同。Idris 本身的源码未作任何修改。构建细节和 Chez 的 FFI 修补代码见 [packages/core/scripts/README.md](https://github.com/lsby/idris2-wasm/blob/main/packages/core/scripts/README.md)。
 
+## 原生检查器
+
+`packages/core/scripts/build-native-checker.sh` 用原生 Chez 编译同一份 `Checker.idr`，输出到 `dist/chez-native/<机器类型>/`，供 Node 的原生会话使用（见 [Node.js API](node-api.md#原生-chez-会话createnativesession)）。它需要一套与 `versions.sh` 固定提交完全相同的原生工具链：完整构建产生的 `$AXIOM_BUILD_ROOT/idris-install` 与原生 Chez，或者由同一提交构建的 [portable-idris2](https://github.com/one-click-run/portable-idris2)：
+
+```sh
+AXIOM_NATIVE_IDRIS_PREFIX=/path/to/portable-idris2/idris2 \
+AXIOM_NATIVE_CHEZ_HOME=/path/to/portable-idris2/chez \
+bash packages/core/scripts/build-native-checker.sh
+pnpm --filter @lsby/idris2-wasm test:native
+```
+
+脚本核对 Chez 的修订号、Idris 的版本与源码提交，让 Idris 的 chez-sep 后端只生成每个模块的 Scheme 源码，再用与 Wasm 构建相同的 `optimize-level 2` 编译并逐个核对产物（chez-sep 自带的编译固定使用不安全的 `optimize-level 3`，且不检查结果）。产物连同 Chez 运行时与启动文件写入目标目录，`build-info.json` 记录提交与每个文件的 SHA-256。目前只在本机构建，CI 与发布包尚未包含原生运行时。
+
 ## 测试覆盖
 
 - **语言与边界测试**：向量长度、等式、语法、全函数检查、中文与 emoji 长度、大整数、整数边界、内嵌 NUL、Unicode 字符转换，以及原生 Chez 编译引理的导入。
 - **缓冲区与接口测试**：独立 C 缓冲区测试验证文件读写的返回值、非零偏移与输出字节；Node 接口测试验证路径校验、限时和并发隔离。
 - **常驻会话测试**：覆盖多模块增量加载、依赖错误定位、文件删除、重启恢复、请求排队与超时，悬停、跳转定义、洞和语义高亮查询，交互式编辑、补全和求值。
+- **原生会话测试**（`pnpm run test:native`，需要先生成原生运行时）：逐例对照原生与 Wasm 会话对全部语言案例及运行时语义案例（字符串长度、整数位宽与回绕）的结论，核对运行时文件被改动时拒绝启动，并用原生会话运行完整的常驻会话测试。
 - **LSP 测试**：以子进程运行 `idris2-wasm-lsp --stdio`，用官方 JSON-RPC 客户端验证诊断、增量同步、悬停、跳转、语义高亮、代码操作和补全，包括非 ASCII 行的 UTF-16 位置换算。
 - **浏览器与游乐场测试**：浏览器测试通过本地服务执行相同的语言案例，并通过 `browser` 入口验证常驻会话（含超过通道容量的分块传输），阻止外部请求；Monaco 端到端测试（`pnpm run test:playground`）在 Chromium 中经内置 LSP 客户端验证诊断、悬停、跨文件及标准库源码跳转、语义高亮、延迟代码操作和补全。
 

@@ -5,7 +5,13 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { getSession } from '@lsby/idris2-wasm'
+import { createNativeSession } from '@lsby/idris2-wasm/node/native-session'
 import { 创建Node会话 } from '@lsby/idris2-wasm/node/session'
+
+// IDRIS2_TEST_RUNTIME=native 时整套用例改用原生 Chez 会话运行（见 tests/native-session.ts）。
+let 原生 = process.env.IDRIS2_TEST_RUNTIME === 'native'
+let 新建会话 = (选项?: { timeoutMs: number }): ReturnType<typeof 创建Node会话> =>
+  原生 === true ? createNativeSession(选项) : 创建Node会话(选项)
 
 export let 会话结果: string[] = []
 export let 会话耗时: Record<string, number> = {}
@@ -21,8 +27,8 @@ let 辅助 = (增量: number): string => `module Lib.Helper\n\npublic export\nhe
 let 主模块 = (长度: number): string =>
   `module Main\nimport Lib.Helper\nimport Data.Vect\n\nvalue : Vect ${长度} Nat\nvalue = [helper 1, 2]\n`
 
-let 会话 = getSession()
-assert.equal(getSession(), 会话, 'getSession 应返回同一个实例')
+let 会话 = 原生 === true ? createNativeSession() : getSession()
+if (原生 === false) assert.equal(getSession(), 会话, 'getSession 应返回同一个实例')
 await 计时('启动', (): Promise<void> => 会话.start())
 await 会话.setFiles({ 'Lib/Helper.idr': 辅助(1), 'Main.idr': 主模块(2) })
 
@@ -357,10 +363,11 @@ async function 独立进程运行(名称: string, 正文: string): Promise<strin
   let 目录 = await mkdtemp(path.join(tmpdir(), 'idris2-wasm-keepalive-'))
   try {
     let 文件 = path.join(目录, `${名称}.mjs`)
-    let 入口 = pathToFileURL(path.resolve('lib/node/session.js')).href
+    let 入口 = pathToFileURL(path.resolve(原生 === true ? 'lib/node/native-session.js' : 'lib/node/session.js')).href
+    let 工厂 = 原生 === true ? 'createNativeSession' : '创建Node会话'
     await writeFile(
       文件,
-      `import { 创建Node会话 } from ${JSON.stringify(入口)}\nlet 会话 = 创建Node会话()\n${正文}\nawait 会话.dispose()\nconsole.log('完成')\n`,
+      `import { ${工厂} } from ${JSON.stringify(入口)}\nlet 会话 = ${工厂}()\n${正文}\nawait 会话.dispose()\nconsole.log('完成')\n`,
     )
     return execFileSync(process.execPath, [文件], { encoding: 'utf8', timeout: 120000 })
   } catch (错误: unknown) {
@@ -405,7 +412,7 @@ if (结果.diagnostics.length !== 0) throw new Error(JSON.stringify(结果.diagn
 会话结果.push('分块发送时进程保持存活')
 
 // 超时会丢弃实例，下一个请求重新启动。
-let 限时会话 = 创建Node会话({ timeoutMs: 1 })
+let 限时会话 = 新建会话({ timeoutMs: 1 })
 await 限时会话.start()
 await 限时会话.setFiles({ 'A.idr': 'module A\n\nx : Nat\nx = 1\n' })
 await assert.rejects(限时会话.load('A.idr'), /exceeded 1 ms/)
