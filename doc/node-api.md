@@ -5,7 +5,7 @@
 从本仓库的 [Releases](https://github.com/lsby/idris2-wasm/releases) 下载 `.tgz`，使用 Node.js 22 或更新版本：
 
 ```sh
-npm install ./lsby-idris2-wasm-0.2.0.tgz
+npm install ./lsby-idris2-wasm-0.2.1.tgz
 ```
 
 ## 一次性检查（`check`）
