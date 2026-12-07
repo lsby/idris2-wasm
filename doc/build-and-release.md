@@ -58,6 +58,8 @@ node packages/core/tools/pack-native.mjs release   # 打成平台包 @lsby/idris
 - **原生检查器**：`build` 之后，`native` 任务在 x64 与 arm64 的 Linux 运行器上下载固定的工具链，编译原生检查器，与 Wasm 逐例对照并用原生会话跑完整的会话测试，再打成平台包，与主包一起安装测试。
 - **`main`**：每次推送都必须带一个新版本：`packages/core/package.json` 的版本要比已有的 `v*` 标签都新，否则 CI 一开始就失败。检查通过后创建 `v<version>` 标签和 GitHub Release，附件为 npm 包 `lsby-idris2-wasm-<version>.tgz`、两个原生平台包 `lsby-idris2-wasm-native-linux-{x64,arm64}-<version>.tgz`、游乐场 `idris2-wasm-playground-<version>.zip` 和二者的 `SHA256SUMS`，随后把这个 zip 部署到 `/main/`。重跑已发布版本的工作流（标签指向同一提交）时不算重复，保留已有的 Release。指向 `main` 的 PR 也做同样的版本检查。
 
+Release 创建之后，`publish-npm` 任务通过 npm 的 OIDC Trusted Publishing 发布已校验的包：先发布 `@lsby/idris2-wasm-native-linux-x64` 与 `@lsby/idris2-wasm-native-linux-arm64`，再发布 `@lsby/idris2-wasm`，npm 上已有的版本跳过。Trusted Publishing 按包在 npmjs.com 上配置，只能给已经存在的包配置，所以新增的包第一次要用 `npm publish` 手动发布，再在 npmjs.com 上把这个仓库的 `ci.yml` 与 `npm-release` 环境登记为它的受信任发布者。
+
 部署由单独的工作流 [.github/workflows/pages.yml](https://github.com/lsby/idris2-wasm/blob/main/.github/workflows/pages.yml) 完成：CI 在 `main` 或 `dev` 上通过后，它取最新正式 Release 的游乐场作为 `/main/`，拼成整个站点再部署，因为 Pages 每次部署都整体替换。`/dev/` 只在有更新的 `dev` 构建时替换，否则从线上站点的 `preview-builds/` 原样取回上次部署存下的 zip 并核对 sha256，所以 `dev` 构建 artifact 过期也不影响。任何下载或校验出错都让部署失败，线上站点保持原样。游乐场的运行时放在 `idris2-wasm/<version>/`（开发版是 `idris2-wasm/dev-<提交>/`）下，更新后浏览器不会把缓存里的旧运行时配给新页面。
 
 例如更新补丁版本：
