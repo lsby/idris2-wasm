@@ -26,7 +26,7 @@ void idris_wasm_init(void) {
   REG(idris2_getTermCols); REG(idris2_isNull); REG(idris2_openDir);
   REG(idris2_openFile); REG(idris2_pclose); REG(idris2_popen);
   REG(idris2_putStr); REG(idris2_readBufferData); REG(idris2_readLine);
-  REG(idris2_removeFile); REG(idris2_seekLine); REG(idris2_stderr);
+  REG(idris2_removeFile); REG(idris2_seekLine); REG(idris2_stderr); REG(idris2_stdout);
   REG(idris2_strerror); REG(idris2_system); REG(idris2_writeBufferData);
   REG(idris2_writeLine);
   REG(probe_utf8);
