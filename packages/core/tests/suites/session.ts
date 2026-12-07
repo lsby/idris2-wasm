@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { getSession } from '@lsby/idris2-wasm'
 import { 创建Node会话 } from '@lsby/idris2-wasm/node/session'
 
@@ -344,6 +349,60 @@ assert.deepEqual(
 )
 await assert.rejects(会话.typeAt('Query.idr', { line: 0, column: 1 }), /line 1, column 1/)
 会话结果.push('改动后查询自动重新加载')
+
+// 发送在等待工作线程取走上一条消息时，进程不能因事件循环空闲而退出。
+// 必须在没有任何其他存活句柄的独立进程里运行：测试进程本身另有存活句柄，会掩盖这个问题。
+// 未修复时进程带着未完成的顶层 await 以退出码 13 静默退出。
+async function 独立进程运行(名称: string, 正文: string): Promise<string> {
+  let 目录 = await mkdtemp(path.join(tmpdir(), 'idris2-wasm-keepalive-'))
+  try {
+    let 文件 = path.join(目录, `${名称}.mjs`)
+    let 入口 = pathToFileURL(path.resolve('lib/node/session.js')).href
+    await writeFile(
+      文件,
+      `import { 创建Node会话 } from ${JSON.stringify(入口)}\nlet 会话 = 创建Node会话()\n${正文}\nawait 会话.dispose()\nconsole.log('完成')\n`,
+    )
+    return execFileSync(process.execPath, [文件], { encoding: 'utf8', timeout: 120000 })
+  } catch (错误: unknown) {
+    let 详情 = 错误 as { status?: unknown; stderr?: unknown }
+    throw new Error(`${名称}: 独立进程异常结束（退出码 ${String(详情.status)}）\n${String(详情.stderr)}`, {
+      cause: 错误,
+    })
+  } finally {
+    await rm(目录, { recursive: true, force: true })
+  }
+}
+
+// 两次发送之间没有请求：第二条要等工作线程在下一次读 stdin 时取走第一条。时机有随机性，多轮放大。
+assert.equal(
+  await 独立进程运行(
+    'consecutive-sends',
+    `await 会话.start()
+for (let 轮 = 0; 轮 < 8; 轮++) {
+  await 会话.setFiles({ 'A.idr': 'module A\\n\\nx : Nat\\nx = ' + 轮 + '\\n' })
+  let 结果 = await 会话.load('A.idr')
+  if (结果.diagnostics.length !== 0) throw new Error(JSON.stringify(结果.diagnostics))
+  await 会话.removeFiles(['A.idr'])
+  await 会话.setFiles({ 'B.idr': 'module B\\n' })
+  await 会话.setFiles({ 'A.idr': 'module A\\n' })
+}`,
+  ),
+  '完成\n',
+)
+会话结果.push('连续发送时进程保持存活')
+
+// 超过通道容量（1 MiB）的消息分块发送，第二块必须等第一块被取走，必然进入异步等待。
+assert.equal(
+  await 独立进程运行(
+    'chunked-send',
+    `await 会话.start()
+await 会话.setFiles({ 'Big.idr': 'module Big\\n-- ' + 'x'.repeat(1500000) + '\\n' })
+let 结果 = await 会话.load('Big.idr')
+if (结果.diagnostics.length !== 0) throw new Error(JSON.stringify(结果.diagnostics))`,
+  ),
+  '完成\n',
+)
+会话结果.push('分块发送时进程保持存活')
 
 // 超时会丢弃实例，下一个请求重新启动。
 let 限时会话 = 创建Node会话({ timeoutMs: 1 })

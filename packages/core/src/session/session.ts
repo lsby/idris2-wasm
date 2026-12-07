@@ -67,14 +67,19 @@ export type 启动工作线程 = (
   出错: (错误: Error) => void,
 ) => {
   终止: () => Promise<void>
-  /** 有请求在执行时为 true。Node 用它决定工作线程是否阻止进程退出。 */
+  /** 有请求或消息发送在进行时为 true。Node 用它决定工作线程是否阻止进程退出。 */
   设置活跃?: (活跃: boolean) => void
 }
 
 type 实例 = {
+  /** 发送期间保持活跃：通道满时要等工作线程取走，而 Atomics.waitAsync 不会阻止进程退出。 */
   发送: (消息: 通道消息) => Promise<void>
   终止: () => Promise<void>
-  设置活跃: (活跃: boolean) => void
+  /**
+   * 进入活跃状态，返回离开函数。用计数而非开关：请求与发送可能重叠，
+   * 先结束的一方不能把仍在等待的另一方置为非活跃，否则进程会在等待中途退出。
+   */
+  进入活跃: () => () => void
   就绪: Promise<void>
   等待中: Map<number, { 完成: (消息: 工作线程消息 & { kind: 'response' }) => void; 失败: (错误: Error) => void }>
 }
@@ -533,7 +538,7 @@ export class IdrisSession {
     let 编号 = ++this.#编号
     let 命令记录 = this.#当前命令
     let 发出 = performance.now()
-    实例.设置活跃(true)
+    let 离开活跃 = 实例.进入活跃()
     let 回答 = await new Promise<工作线程消息 & { kind: 'response' }>((完成, 失败): void => {
       let 计时器 = setTimeout((): void => {
         实例.等待中.delete(编号)
@@ -555,7 +560,7 @@ export class IdrisSession {
         实例.等待中.get(编号)?.失败(错误 instanceof Error ? 错误 : new Error(String(错误)))
       })
     }).finally((): void => {
-      实例.设置活跃(false)
+      离开活跃()
       命令记录?.push({ command: 命令.split(' ')[0] ?? 命令, ms: performance.now() - 发出 })
     })
     if (回答.ok === false) throw new Error((回答.error ?? 'Idris request failed').trimEnd())
@@ -598,14 +603,34 @@ export class IdrisSession {
       },
       结束,
     )
+    let 活跃数 = 0
+    let 进入活跃 = (): (() => void) => {
+      活跃数 += 1
+      if (活跃数 === 1) 句柄.设置活跃?.(true)
+      let 已离开 = false
+      return (): void => {
+        if (已离开 === true) throw new Error('Session activity was released twice')
+        已离开 = true
+        活跃数 -= 1
+        if (活跃数 === 0) 句柄.设置活跃?.(false)
+      }
+    }
+    let 原始发送 = 创建发送器(通道)
     let 实例: 实例 = {
-      发送: 创建发送器(通道),
+      发送: async (消息): Promise<void> => {
+        let 离开 = 进入活跃()
+        try {
+          await 原始发送(消息)
+        } finally {
+          离开()
+        }
+      },
       终止: 句柄.终止,
-      设置活跃: 句柄.设置活跃 ?? ((): void => {}),
+      进入活跃,
       就绪,
       等待中,
     }
-    实例.设置活跃(true)
+    let 离开启动活跃 = 进入活跃()
     this.#实例 = 实例
     // 下载期间每收到一次进度就重新计时：网速慢时不因总时长超限而反复重启、重新下载。
     let 计时器: ReturnType<typeof setTimeout> | undefined
@@ -624,7 +649,7 @@ export class IdrisSession {
     } finally {
       已启动 = true
       clearTimeout(计时器)
-      实例.设置活跃(false)
+      离开启动活跃()
     }
     if (this.#文件.size > 0) await 实例.发送({ kind: 'files', write: Object.fromEntries(this.#文件), remove: [] })
     return 实例
