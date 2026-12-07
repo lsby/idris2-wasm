@@ -219,7 +219,13 @@ export function createNativeSession(options: SessionOptions & { runtimeDirectory
     let 已结束 = false
     let 输出处理 = 创建输出处理(收到)
     createInterface({ input: 标准输出, crlfDelay: Infinity }).on('line', 输出处理.print)
-    createInterface({ input: 标准错误, crlfDelay: Infinity }).on('line', 输出处理.printErr)
+    // 最近的错误输出：检查器异常退出时一并报告，否则只有一个退出码，无从判断原因。
+    let 最近错误输出: string[] = []
+    createInterface({ input: 标准错误, crlfDelay: Infinity }).on('line', (行): void => {
+      最近错误输出 = [...最近错误输出.slice(-19), 行]
+      输出处理.printErr(行)
+    })
+    let 主动终止 = false
     子进程.on('error', (错误): void => {
       已结束 = true
       清理()
@@ -228,6 +234,11 @@ export function createNativeSession(options: SessionOptions & { runtimeDirectory
     子进程.on('exit', (代码, 信号): void => {
       已结束 = true
       清理()
+      if (主动终止 === false && 代码 !== 0) {
+        let 详情 = 最近错误输出.length === 0 ? '(no stderr output)' : 最近错误输出.join('\n')
+        收到({ kind: 'fatal', message: `native checker exited (${代码 ?? 信号 ?? 'unknown'}): ${详情}` })
+        return
+      }
       收到({ kind: 'exit', code: 代码 ?? (信号 === null ? -1 : 128) })
     })
 
@@ -262,6 +273,7 @@ export function createNativeSession(options: SessionOptions & { runtimeDirectory
         })
         // 等待退出期间保持引用，否则空闲时被取消引用的子进程不会让 Node 等到它退出。
         设置活跃(true)
+        主动终止 = true
         子进程.kill('SIGKILL')
         await 已退出
       },

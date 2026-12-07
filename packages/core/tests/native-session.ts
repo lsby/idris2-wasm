@@ -88,36 +88,46 @@ if (process.platform !== 'win32') {
 }
 console.log(JSON.stringify({ 完整性: '改动的运行时被拒绝，没有可执行位时照常启动' }))
 
-// 非 ASCII 路径：运行时目录、会话临时目录与模块路径都含中文和空格。Windows 上 Chez 与 Idris 支持库
-// 必须用宽字符接口打开文件，用户名或项目路径含中文时才能工作。
+// 非 ASCII 路径：运行时目录、会话临时目录与模块路径含中文和空格。Windows 上 Chez 与 Idris 支持库
+// 必须正确处理这些路径，用户名或项目路径含中文时才能工作。运行时与临时目录分开测，失败时能看出是哪一处。
+async function 检查中文项目(运行时目录: string, 临时目录: string | null): Promise<void> {
+  let 原临时目录 = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP }
+  try {
+    if (临时目录 !== null) for (let 名称 of ['TMPDIR', 'TEMP', 'TMP'] as const) process.env[名称] = 临时目录
+    let 会话 = createNativeSession({ runtimeDirectory: 运行时目录 })
+    await 会话.setFiles({
+      '领域/颜色.idr': 'module 领域.颜色\n\npublic export\ndata 颜色 = 红 | 绿\n',
+      '用户.idr': 'module 用户\n\nimport 领域.颜色\n\n默认 : 颜色\n默认 = 红\n',
+    })
+    assert.deepEqual((await 会话.load('用户.idr')).diagnostics, [])
+    assert.equal((await 会话.typeAt('用户.idr', { line: 6, column: 1 }))?.name, '用户.默认')
+    await 会话.setFiles({ '用户.idr': 'module 用户\n\nimport 领域.颜色\n\n默认 : 颜色\n默认 = "红"\n' })
+    let 错误 = await 会话.load('用户.idr')
+    assert.equal(错误.diagnostics[0]?.location?.file, '用户.idr')
+    assert.equal(错误.diagnostics[0]?.location?.line, 6)
+    await 会话.dispose()
+  } finally {
+    for (let [名称, 值] of Object.entries(原临时目录)) {
+      if (值 === undefined) delete process.env[名称]
+      else process.env[名称] = 值
+    }
+  }
+}
 let 中文根目录 = await mkdtemp(path.join(tmpdir(), 'idris2-native-中文 '))
-let 原临时目录 = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP }
 try {
-  let 副本 = path.join(中文根目录, '运行时 目录')
-  await cp(运行时, 副本, { recursive: true })
+  await 检查中文项目(运行时, null)
+  console.log(JSON.stringify({ 非ASCII路径: '模块路径含中文' }))
   let 临时 = path.join(中文根目录, '临时 文件')
   await mkdir(临时)
-  for (let 名称 of ['TMPDIR', 'TEMP', 'TMP'] as const) process.env[名称] = 临时
-  let 会话 = createNativeSession({ runtimeDirectory: 副本 })
-  await 会话.setFiles({
-    '领域/颜色.idr': 'module 领域.颜色\n\npublic export\ndata 颜色 = 红 | 绿\n',
-    '用户.idr': 'module 用户\n\nimport 领域.颜色\n\n默认 : 颜色\n默认 = 红\n',
-  })
-  assert.deepEqual((await 会话.load('用户.idr')).diagnostics, [])
-  assert.equal((await 会话.typeAt('用户.idr', { line: 6, column: 1 }))?.name, '用户.默认')
-  await 会话.setFiles({ '用户.idr': 'module 用户\n\nimport 领域.颜色\n\n默认 : 颜色\n默认 = "红"\n' })
-  let 错误 = await 会话.load('用户.idr')
-  assert.equal(错误.diagnostics[0]?.location?.file, '用户.idr')
-  assert.equal(错误.diagnostics[0]?.location?.line, 6)
-  await 会话.dispose()
+  await 检查中文项目(运行时, 临时)
+  console.log(JSON.stringify({ 非ASCII路径: '会话临时目录含中文和空格' }))
+  let 副本 = path.join(中文根目录, '运行时 目录')
+  await cp(运行时, 副本, { recursive: true })
+  await 检查中文项目(副本, null)
+  console.log(JSON.stringify({ 非ASCII路径: '运行时目录含中文和空格' }))
 } finally {
-  for (let [名称, 值] of Object.entries(原临时目录)) {
-    if (值 === undefined) delete process.env[名称]
-    else process.env[名称] = 值
-  }
   await rm(中文根目录, { recursive: true, force: true })
 }
-console.log(JSON.stringify({ 非ASCII路径: '运行时、临时目录与模块路径含中文和空格时照常检查' }))
 
 process.env.IDRIS2_TEST_RUNTIME = 'native'
 await import('./suites/session.js')
