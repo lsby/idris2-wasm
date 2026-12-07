@@ -49,7 +49,8 @@ export function 转换诊断(原始: 原始诊断): Diagnostic {
       位置 === null
         ? null
         : {
-            file: 位置.file === null ? null : 位置.file.replace(/^(\.\/)+/, ''),
+            // 原生检查器在 Windows 上用反斜杠分隔路径；虚拟路径不允许反斜杠（见 校验路径），统一换成斜杠。
+            file: 位置.file === null ? null : 位置.file.replaceAll('\\', '/').replace(/^(\.\/)+/, ''),
             line: 位置.start[0] + 1,
             column: 位置.start[1] + 1,
             endLine: 位置.end[0] + 1,
