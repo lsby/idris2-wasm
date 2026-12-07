@@ -1,6 +1,6 @@
 // 原生 Chez 会话的测试：与 Wasm 会话逐例对照检查结论，核对运行时完整性，再用原生会话跑完整的会话用例。
 import assert from 'node:assert/strict'
-import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createNativeSession, findNativeRuntime } from '@lsby/idris2-wasm/node/native-session'
@@ -71,7 +71,22 @@ try {
 } finally {
   await rm(篡改目录, { recursive: true, force: true })
 }
-console.log(JSON.stringify({ 完整性: '改动的运行时被拒绝' }))
+// 包管理器打包时可能去掉可执行位（pnpm pack 会），会话不能依赖它。
+if (process.platform !== 'win32') {
+  let 无执行位目录 = await mkdtemp(path.join(tmpdir(), 'idris2-native-mode-'))
+  try {
+    let 副本 = path.join(无执行位目录, path.basename(运行时))
+    await cp(运行时, 副本, { recursive: true })
+    await chmod(path.join(副本, 'chez', 'bin', 'scheme'), 0o644)
+    let 会话 = createNativeSession({ runtimeDirectory: 副本 })
+    await 会话.setFiles({ 'A.idr': 'module A\n\nx : Nat\nx = 1\n' })
+    assert.deepEqual((await 会话.load('A.idr')).diagnostics, [])
+    await 会话.dispose()
+  } finally {
+    await rm(无执行位目录, { recursive: true, force: true })
+  }
+}
+console.log(JSON.stringify({ 完整性: '改动的运行时被拒绝，没有可执行位时照常启动' }))
 
 process.env.IDRIS2_TEST_RUNTIME = 'native'
 await import('./suites/session.js')

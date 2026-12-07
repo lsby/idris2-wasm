@@ -2,7 +2,7 @@
 // 只是检查器在原生 Chez 子进程里执行，源文件写在真实的临时目录中。宿主端的 IdrisSession 完全相同。
 import { type ChildProcess, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
@@ -142,11 +142,19 @@ export function createNativeSession(options: SessionOptions & { runtimeDirectory
       symlinkSync(path.join(运行目录, 'lib', 'prelude-0.8.0'), path.join(库目录, 'prelude-0.8.0'), 'junction')
       symlinkSync(path.join(运行目录, 'lib', 'base-0.8.0'), path.join(库目录, 'base-0.8.0'), 'junction')
       symlinkSync(path.join(运行目录, 'support'), path.join(库目录, 'support'), 'junction')
+      // 包管理器打包时不一定保留可执行权限（pnpm pack 会去掉），在实例自己的临时目录里放一份已核对过的副本并设为可执行。
+      // Windows 不需要可执行位，直接使用包内的文件。
+      let 进程文件 = 可执行文件
+      if (process.platform !== 'win32') {
+        进程文件 = path.join(临时目录, 'scheme')
+        copyFileSync(可执行文件, 进程文件)
+        chmodSync(进程文件, 0o755)
+      }
       let 库路径变量 =
         process.platform === 'win32' ? 'PATH' : process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH'
       let 原值 = process.env[库路径变量]
       子进程 = spawn(
-        可执行文件,
+        进程文件,
         [
           '-q',
           '-b',
