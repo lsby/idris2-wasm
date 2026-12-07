@@ -152,13 +152,31 @@ new Function('console', javascript)({ log: (text) => output.append(text) })
 
 在 Node.js 中，同一份检查器还可以跑在原生 Chez 上：Idris 与 Chez 的提交、`Checker.idr` 和标准库 TTC 都与 Wasm 版本相同，只是检查器作为子进程以机器码执行，不经过 pb 字节码解释，因此快一个数量级。会话接口与 `getSession` 返回的 `IdrisSession` 完全相同：
 
-```js
-import { createNativeSession, findNativeRuntime } from '@lsby/idris2-wasm/node/native-session'
+原生运行时按平台发布成单独的 npm 包，版本与本包相同：`@lsby/idris2-wasm-native-linux-x64` 与 `@lsby/idris2-wasm-native-linux-arm64`（glibc 2.28 及以上）。把当前平台的包列为可选依赖，解析它的 `package.json`，把旁边的 `runtime` 目录交给会话：
 
-let session = findNativeRuntime() === null ? getSession() : createNativeSession()
+```js
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { getSession } from '@lsby/idris2-wasm'
+import { createNativeSession, nativeRuntimePackage } from '@lsby/idris2-wasm/node/native-session'
+
+function nativeRuntimeDirectory() {
+  let name = nativeRuntimePackage() // 当前平台没有原生构建时为 null
+  if (name === null) return null
+  try {
+    return path.join(path.dirname(createRequire(import.meta.url).resolve(`${name}/package.json`)), 'runtime')
+  } catch {
+    return null // 平台包没有安装
+  }
+}
+
+let runtimeDirectory = nativeRuntimeDirectory()
+let session = runtimeDirectory === null ? getSession() : createNativeSession({ runtimeDirectory })
 ```
 
-- 原生运行时放在 `dist/chez-native/<机器类型>/`（`ta6le`、`tarm64le`、`ta6osx`、`tarm64osx`、`ta6nt`），由 `scripts/build-native-checker.sh` 生成。`findNativeRuntime()` 在当前平台没有时返回 `null`；`createNativeSession({ runtimeDirectory })` 可以指定其他目录。
-- 启动前核对运行时：机器类型与当前平台一致，Idris 与 Chez 的提交与 Wasm 运行时相同，每个文件的 SHA-256 与 `build-info.json` 一致。任何一项不符都抛出错误，不会改用 Wasm；是否回退由调用方决定。
+平台包由使用方解析：在 pnpm 的严格布局下，本包看不到自己没有声明的依赖。
+
+- 从源码构建时，`scripts/build-native-checker.sh` 把运行时写到本包的 `dist/chez-native/<机器类型>/`，`findNativeRuntime()` 返回它，`createNativeSession()` 不传目录时使用它。
+- 启动前核对运行时：机器类型与当前平台一致，平台包版本与本包相同，Idris 与 Chez 的提交与 Wasm 运行时相同，每个文件的 SHA-256 与 `build-info.json` 一致。任何一项不符都抛出错误，不会改用 Wasm；是否回退由调用方决定。
 - 源文件写在每个实例独立的临时目录中，实例重启或会话关闭时删除；标准库直接引用包内的 TTC。
 - 检查器运行时的原语决定证明中的计算结果（字符串按码点计长、`Int` 为 64 位、`BitsN` 按位宽回绕）。原生 Chez 与 Wasm 中的 Chez 是同一实现，`pnpm run test:native` 逐例对照两者对全部语言案例的结论。

@@ -48,7 +48,6 @@
     "dist/support",
     "dist/licenses",
     "dist/build-info.json",
-    "dist/chez-native",
     "scripts/pb-ffi-0x38.patch"
   ],
   "scripts": {

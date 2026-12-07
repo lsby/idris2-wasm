@@ -36,7 +36,17 @@ export function nativeMachineType(): string | null {
   return 表[`${process.platform}-${process.arch}`] ?? null
 }
 
-/** 随包提供的原生运行时目录；当前平台没有时为 null。 */
+/**
+ * 当前平台的原生运行时 npm 包（例如 `@lsby/idris2-wasm-native-linux-x64`），版本与本包相同；没有发布的平台为 null。
+ * 使用方把它列为可选依赖，解析它的 package.json，把旁边的 runtime 目录交给 createNativeSession。
+ */
+export function nativeRuntimePackage(): string | null {
+  let 表: Record<string, string> = { 'linux-x64': 'linux-x64', 'linux-arm64': 'linux-arm64' }
+  let 平台 = 表[`${process.platform}-${process.arch}`]
+  return 平台 === undefined ? null : `@lsby/idris2-wasm-native-${平台}`
+}
+
+/** 本包 dist 中的原生运行时目录（源码构建时由 build-native-checker.sh 生成）；没有时为 null。 */
 export function findNativeRuntime(): string | null {
   let 机器 = nativeMachineType()
   if (机器 === null) return null
@@ -63,6 +73,16 @@ function 核对运行时(目录: string): 原生构建信息 {
       throw new Error(
         `Native ${组件} ${信息[组件].version} (${信息[组件].revision}) differs from the Wasm runtime's ${Wasm信息[组件].version} (${Wasm信息[组件].revision})`,
       )
+  }
+  // 来自平台包时，包版本必须与本包完全相同。
+  let 包文件 = path.join(目录, '..', 'package.json')
+  if (existsSync(包文件) === true) {
+    let 平台包 = JSON.parse(readFileSync(包文件, 'utf8')) as { name?: string; version?: string }
+    if (平台包.name?.startsWith('@lsby/idris2-wasm-native-') === true) {
+      let 本包 = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string }
+      if (平台包.version !== 本包.version)
+        throw new Error(`${平台包.name} ${平台包.version ?? ''} does not match @lsby/idris2-wasm ${本包.version}`)
+    }
   }
   let 实际文件 = 列出文件(目录).filter((文件): boolean => 文件 !== 'build-info.json')
   let 记录文件 = Object.keys(信息.files)

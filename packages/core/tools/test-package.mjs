@@ -3,8 +3,9 @@ import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-let [archive] = process.argv.slice(2)
-if (archive === undefined) throw new Error('Usage: node tools/test-package.mjs <package.tgz>')
+// 第二个参数可选：同版本的原生平台包，一并安装并用它运行原生会话。
+let [archive, nativeArchive] = process.argv.slice(2)
+if (archive === undefined) throw new Error('Usage: node tools/test-package.mjs <package.tgz> [native-package.tgz]')
 let directory = await mkdtemp(path.join(tmpdir(), 'idris2-wasm-consumer-'))
 try {
   // Invoke npm's JavaScript entry point directly on Windows as well as Linux.
@@ -18,6 +19,7 @@ try {
       '--prefix',
       directory,
       path.resolve(archive),
+      ...(nativeArchive === undefined ? [] : [path.resolve(nativeArchive)]),
       '--ignore-scripts',
       '--omit=dev',
       '--no-audit',
@@ -73,6 +75,26 @@ assert.equal(await new Promise((resolve) => lsp.once('exit', resolve)), 0);
 console.log('Installed package starts the language server');
 `,
   )
+  if (nativeArchive !== undefined)
+    await writeFile(
+      path.join(directory, 'check.mjs'),
+      `
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { createNativeSession, nativeRuntimePackage } from '@lsby/idris2-wasm/node/native-session';
+let native = nativeRuntimePackage();
+assert.notEqual(native, null);
+let runtimeDirectory = path.join(path.dirname(createRequire(import.meta.url).resolve(native + '/package.json')), 'runtime');
+let nativeSession = createNativeSession({ runtimeDirectory });
+await nativeSession.setFiles({ 'Consumer.idr': 'module Consumer\\nvalue : (2 + 2 = 4)\\nvalue = Refl\\n' });
+assert.deepEqual((await nativeSession.load('Consumer.idr')).diagnostics, []);
+await nativeSession.setFiles({ 'Consumer.idr': 'module Consumer\\nvalue : (2 + 2 = 5)\\nvalue = Refl\\n' });
+assert.equal((await nativeSession.load('Consumer.idr')).diagnostics.length, 1);
+await nativeSession.dispose();
+console.log('Installed native package runs a resident session');
+`,
+      { flag: 'a' },
+    )
   execFileSync(process.execPath, [path.join(directory, 'check.mjs')], {
     cwd: directory,
     stdio: 'inherit',
