@@ -152,6 +152,43 @@ cp "$boot_dir/petite.boot" "$boot_dir/scheme.boot" "$dest/chez/lib/csv10.4.1/$ma
 cp "$app"/*.so "$dest/checker/"
 [[ $windows == false ]] || cp "$app/$support_library" "$dest/checker/"
 
+# Windows：Idris 0.8.0 的支持库打开文件时把 UTF-8 路径转成宽字符，但建目录、切换目录、列目录、删文件
+# 用的是窄字符 C 函数（mkdir、chdir、opendir、remove），按系统代码页解释路径，中文模块名的 TTC 目录因此建错。
+# 给随包的 scheme.exe 换上声明 activeCodePage=UTF-8 的清单（Windows 10 1903 起支持），这些函数便按 UTF-8
+# 解释路径，与 Linux 一致。清单其余部分与 MinGW 默认清单相同；只改随包的副本，之后再记录文件摘要。
+if [[ $windows == true ]]; then
+  shopt -s nullglob
+  mt_candidates=("/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/mt.exe)
+  shopt -u nullglob
+  [[ ${#mt_candidates[@]} -gt 0 ]] || fail "需要 Windows SDK 中的 mt.exe 来设置 scheme.exe 的清单"
+  mt=$(printf '%s\n' "${mt_candidates[@]}" | sort -V | tail -n 1)
+  cat > "$work/utf8.manifest" <<'EOF'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security><requestedPrivileges><requestedExecutionLevel level="asInvoker"/></requestedPrivileges></security>
+  </trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{e2011457-1546-43c5-a5fe-008deee3d3f0}"/>
+      <supportedOS Id="{35138b9a-5d96-4fbd-8e2d-a2440225f93a}"/>
+      <supportedOS Id="{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}"/>
+      <supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}"/>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>
+EOF
+  MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$mt" -nologo -manifest "$(cygpath -w "$work/utf8.manifest")" \
+    "-outputresource:$(cygpath -w "$dest/chez/bin/scheme.exe");#1"
+  grep -q 'activeCodePage' "$dest/chez/bin/scheme.exe" || fail "scheme.exe 的清单没有写入 activeCodePage"
+fi
+
 node "$project_dir/tools/native-build-info.mjs" "$(native_path "$dest")" "$machine" "$IDRIS_REVISION" "$CHEZ_REVISION"
 
 trap - ERR

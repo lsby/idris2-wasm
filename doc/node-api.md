@@ -152,7 +152,7 @@ new Function('console', javascript)({ log: (text) => output.append(text) })
 
 在 Node.js 中，同一份检查器还可以跑在原生 Chez 上：Idris 与 Chez 的提交、`Checker.idr` 和标准库 TTC 都与 Wasm 版本相同，只是检查器作为子进程以机器码执行，不经过 pb 字节码解释，因此快一个数量级。会话接口与 `getSession` 返回的 `IdrisSession` 完全相同：
 
-原生运行时按平台发布成单独的 npm 包，版本与本包相同：`@lsby/idris2-wasm-native-linux-x64`、`@lsby/idris2-wasm-native-linux-arm64`（glibc 2.28 及以上）与 `@lsby/idris2-wasm-native-win32-x64`。macOS 暂时没有原生构建。把当前平台的包列为可选依赖，解析它的 `package.json`，把旁边的 `runtime` 目录交给会话：
+原生运行时按平台发布成单独的 npm 包，版本与本包相同：`@lsby/idris2-wasm-native-linux-x64`、`@lsby/idris2-wasm-native-linux-arm64`（glibc 2.28 及以上）与 `@lsby/idris2-wasm-native-win32-x64`（路径含中文等非 ASCII 字符时需要 Windows 10 1903 及以上：随包的 `scheme.exe` 以清单声明 UTF-8 代码页，Idris 支持库的目录操作才能正确处理这些路径）。macOS 暂时没有原生构建。把当前平台的包列为可选依赖，解析它的 `package.json`，把旁边的 `runtime` 目录交给会话：
 
 ```js
 import { createRequire } from 'node:module'
