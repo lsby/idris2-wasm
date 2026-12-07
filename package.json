@@ -2,6 +2,7 @@
   "name": "idris2-wasm-monorepo",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@9.5.0",
   "engines": {
     "node": ">=22",
     "pnpm": ">=9"
